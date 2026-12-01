@@ -104,3 +104,12 @@ This section supersedes any earlier wording in this audit that implied AUTO IoT 
 - Safety boundary: the endpoint remains read-only and no sensor payload values are exposed until the relevant product Sensor Profile is explicitly assigned.
 - CI status: CircleCI passed for the implementation and test commit 5ec16d3a4d1627d1e2afa2faea5a2329717d9785. This covers dependency installation, pip consistency, Python compilation, the new unit tests, and existing Flask smoke checks. It does not cover physical ESP connectivity, sensors, relay failover, firmware, OTA, or live production endpoint behavior.
 - Completion remains blocked for full product acceptance testing until the two product Sensor Profile specifications and exact AUTO IoT PRO URL are verified. This does not block testing the shared project/device-pair registry path.
+
+## Dual-product binding requirement (user clarification, 2026-12-02)
+
+- The same existing ESP32 MASTER/BACKUP pair in one project must serve both product systems: SAFE-ELEC and AUTO IoT PRO. This is not a request for two projects or four ESP boards.
+- Live device metadata currently declares neither a `product_systems` association nor per-product `sensor_profile_ids`. The separate `safe_elec_iot_core_mappings` table maps both ESP records to SAFE-ELEC only; it does not prove AUTO IoT PRO is linked.
+- The isolated branch now reads optional `metadata.product_systems` and `metadata.sensor_profile_ids` from each existing IoT Core device record and reports per-device binding/profile-reference presence. It does not infer missing AUTO IoT links, expose profile payloads, or write metadata.
+- Both ESPs must explicitly declare both product associations for `product_bindings.status` to become `complete`. Missing declarations remain `missing_or_unverified` (fail-closed).
+- No database rows or metadata were changed. The next safe data step is to verify the intended product-binding representation against the existing project design, then populate only the missing AUTO IoT association with explicit approval; do not add a new table or project by default.
+- The two product-specific sensor profile specifications and exact AUTO IoT URL mapping remain unverified. No profile IDs, sensors, units, payload fields, or URLs have been invented.
