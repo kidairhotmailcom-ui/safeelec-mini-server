@@ -102,5 +102,5 @@ This section supersedes any earlier wording in this audit that implied AUTO IoT 
 - Branch: fix/shared-iot-master-backup-product-boundary-20261202
 - Change scope: active Flask AUTO IoT read-only route, shared IoT Core device registry query, MASTER/BACKUP pair validation, unit tests, and CircleCI test invocation.
 - Safety boundary: the endpoint remains read-only and no sensor payload values are exposed until the relevant product Sensor Profile is explicitly assigned.
-- CI status: pending after branch commits; do not treat the existing main branch's previous successful CircleCI result as validation of this branch.
+- CI status: CircleCI passed for the implementation and test commit 5ec16d3a4d1627d1e2afa2faea5a2329717d9785. This covers dependency installation, pip consistency, Python compilation, the new unit tests, and existing Flask smoke checks. It does not cover physical ESP connectivity, sensors, relay failover, firmware, OTA, or live production endpoint behavior.
 - Completion remains blocked for full product acceptance testing until the two product Sensor Profile specifications and exact AUTO IoT PRO URL are verified. This does not block testing the shared project/device-pair registry path.
