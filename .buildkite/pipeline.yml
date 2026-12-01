@@ -4,9 +4,9 @@ steps:
     command: |
       set -euo pipefail
       python3 --version
-      python3 -m venv .venv
-      .venv/bin/python -m pip install --disable-pip-version-check -r requirements.txt
-      .venv/bin/python -m compileall -q main.py tests
-      .venv/bin/python -m unittest discover -s tests -p "test_*.py" -v
+      python3 -m pip install --disable-pip-version-check --target .python-packages -r requirements.txt
+      export PYTHONPATH="$PWD/.python-packages${PYTHONPATH:+:$PYTHONPATH}"
+      python3 -m compileall -q main.py tests
+      python3 -m unittest discover -s tests -p "test_*.py" -v
     env:
       PYTHONDONTWRITEBYTECODE: "1"
