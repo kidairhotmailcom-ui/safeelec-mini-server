@@ -902,6 +902,26 @@ def _summarize_iot_core_device_pair(device_rows):
     }
 
 
+def _summarize_product_bindings(device_rows):
+    """Report explicit product associations; never infer missing product bindings."""
+    required_products = ("safe_elec", "auto_iot_pro")
+    per_device = {}
+    for row in device_rows:
+        declared = row.get("product_systems")
+        declared = declared if isinstance(declared, list) else []
+        normalized = {str(item).strip().lower() for item in declared}
+        per_device[row.get("device_key") or "unknown"] = {
+            product: product in normalized for product in required_products
+        }
+    complete = bool(device_rows) and all(
+        all(product_flags.values()) for product_flags in per_device.values()
+    )
+    return {
+        "status": "complete" if complete else "missing_or_unverified",
+        "required_products": list(required_products),
+        "devices": per_device,
+    }
+
 def load_auto_iot_core_snapshot():
     """Read the shared IoT Core project/device registry without SAFE-ELEC field mapping."""
     project_key = os.environ.get("IOT_PROJECT_KEY", "").strip()
@@ -990,6 +1010,10 @@ def load_auto_iot_core_snapshot():
                 "last_telemetry_received_at": latest_received_by_device.get(row.get("id")),
                 "sensor_profile_id": profile_id,
                 "sensor_profile_reference_present": bool(profile_id),
+                "product_systems": metadata.get("product_systems")
+                    if isinstance(metadata.get("product_systems"), list) else [],
+                "sensor_profiles": metadata.get("sensor_profiles")
+                    if isinstance(metadata.get("sensor_profiles"), dict) else {},
             })
 
         return {
@@ -998,6 +1022,7 @@ def load_auto_iot_core_snapshot():
             "project_status": iot_project.get("status"),
             "devices": device_rows,
             "device_pair": _summarize_iot_core_device_pair(device_rows),
+            "product_bindings": _summarize_product_bindings(device_rows),
         }
     except Exception as exc:
         print(f"[AUTO_IOT] read-only Core lookup failed: {type(exc).__name__}")
@@ -1030,6 +1055,7 @@ def jarvis_auto_iot_health():
         "iot_core_connection_error": snapshot.get("reason"),
         "registered_devices_loaded": len(device_rows),
         "device_pair": snapshot.get("device_pair", {"status": "unavailable"}),
+        "product_bindings": snapshot.get("product_bindings", {"status": "unavailable"}),
         "sensor_profile_references_present": sum(
             1 for row in device_rows if row.get("sensor_profile_reference_present")
         ),
