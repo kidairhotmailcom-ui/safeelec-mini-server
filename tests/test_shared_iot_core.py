@@ -51,6 +51,7 @@ class SharedIotCoreTests(unittest.TestCase):
         self.assertEqual(snapshot["device_pair"]["master_device_key"], "ESP-MASTER")
         self.assertEqual(snapshot["device_pair"]["backup_device_key"], "ESP-BACKUP")
         self.assertEqual(len(snapshot["devices"]), 2)
+        self.assertEqual(snapshot["product_bindings"]["status"], "missing_or_unverified")
         self.assertFalse(snapshot["devices"][0]["sensor_profile_reference_present"])
         requested_urls = [call.args[0] for call in get.call_args_list]
         self.assertTrue(any("/iot_core_devices" in url for url in requested_urls))
