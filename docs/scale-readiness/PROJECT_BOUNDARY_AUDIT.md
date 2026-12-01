@@ -75,3 +75,10 @@ Keep product identity and data isolation even while code is shared:
 ## Completion status
 
 This is a verified current-state audit and implementation specification, not a code-completion claim. No shared Core Engine refactor, Sensor Profile implementation, production migration, secret rotation, hardware test or current CI run was performed by this document update. The immediate blockers to a safe implementation are the missing verified AUTO IoT product/project/device/sensor contract and the unresolved mapping of the two existing URLs to product entry points. Production and all other products remain untouched.
+
+
+### Additional device-registry evidence (read-only, 2026-12-02)
+
+- `public.iot_core_devices` has two rows, both under project `safe-elec-v4-2`: `SAFE-001` (SAFE-ELEC MASTER, ESP32, status `online`) and `SAFE-001-BAK` (SAFE-ELEC BACKUP, ESP32, status `pending`). The records' last-seen timestamps are from 2026-11-21; they do not establish current device connectivity.
+- No AUTO IoT-specific device key, product project, sensor model, capability profile or payload contract was found in these live rows or the accessible source repository search.
+- The firmware directory currently contains only a README placeholder for OTA binaries; it does not supply an AUTO IoT sensor specification.
