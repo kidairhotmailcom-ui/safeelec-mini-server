@@ -881,7 +881,7 @@ def jarvis_integration_health():
     }), 200
 
 
-def _iot_activity_is_live(timestamp, now=None, freshness_seconds=90):
+def _iot_activity_is_live(timestamp, now=None, freshness_seconds=45):
     """Treat a device as live only when telemetry is recent; registry labels alone are insufficient."""
     if not timestamp:
         return False
