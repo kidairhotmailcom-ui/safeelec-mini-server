@@ -86,6 +86,26 @@ class SharedIotCoreTests(unittest.TestCase):
         for forbidden in ("current_temp", "humidity", "relay_state", "safety_lock", "fault_list", "iot_core_payload"):
             self.assertNotIn(forbidden, device)
 
+    def test_product_binding_requires_both_systems_for_each_esp(self):
+        rows = [
+            {"device_key": "SAFE-001", "product_systems": ["safe_elec", "auto_iot_pro"]},
+            {"device_key": "SAFE-001-BAK", "product_systems": ["safe_elec", "auto_iot_pro"]},
+        ]
+        summary = main._summarize_product_bindings(rows)
+        self.assertEqual(summary["status"], "complete")
+        self.assertTrue(summary["devices"]["SAFE-001"]["safe_elec"])
+        self.assertTrue(summary["devices"]["SAFE-001"]["auto_iot_pro"])
+        self.assertTrue(summary["devices"]["SAFE-001-BAK"]["auto_iot_pro"])
+
+    def test_product_binding_does_not_assume_auto_iot_when_only_safe_elec_is_declared(self):
+        rows = [
+            {"device_key": "SAFE-001", "product_systems": ["safe_elec"]},
+            {"device_key": "SAFE-001-BAK", "product_systems": ["safe_elec"]},
+        ]
+        summary = main._summarize_product_bindings(rows)
+        self.assertEqual(summary["status"], "missing_or_unverified")
+        self.assertFalse(summary["devices"]["SAFE-001"]["auto_iot_pro"])
+        self.assertFalse(summary["devices"]["SAFE-001-BAK"]["auto_iot_pro"])
 
     def test_pair_validation_fails_closed_when_backup_points_to_wrong_master(self):
         rows = [
