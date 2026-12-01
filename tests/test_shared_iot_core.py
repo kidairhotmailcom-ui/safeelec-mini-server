@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 import main
@@ -86,6 +87,40 @@ class SharedIotCoreTests(unittest.TestCase):
         device = body["devices"][0]
         for forbidden in ("current_temp", "humidity", "relay_state", "safety_lock", "fault_list", "iot_core_payload"):
             self.assertNotIn(forbidden, device)
+
+    def test_master_only_is_a_supported_pre_hardware_state(self):
+        summary = main._summarize_iot_core_device_pair([
+            {
+                "device_key": "SAFE-001", "role": "MASTER",
+                "hardware_connection_status": "awaiting_hardware",
+            }
+        ])
+        self.assertEqual(summary["status"], "master_only")
+        self.assertEqual(summary["master_device_key"], "SAFE-001")
+        self.assertEqual(summary["backup_connection_status"], "not_registered")
+
+    def test_registered_backup_is_not_reported_as_connected_without_fresh_telemetry(self):
+        summary = main._summarize_iot_core_device_pair([
+            {
+                "device_key": "SAFE-001", "role": "MASTER",
+                "hardware_connection_status": "awaiting_hardware",
+            },
+            {
+                "device_key": "SAFE-001-BAK", "role": "BACKUP",
+                "partner_device_key": "SAFE-001", "registry_status": "pending",
+                "hardware_connection_status": "awaiting_hardware",
+            },
+        ])
+        self.assertEqual(summary["status"], "valid")
+        self.assertEqual(summary["backup_registry_status"], "pending")
+        self.assertEqual(summary["backup_connection_status"], "awaiting_hardware")
+        self.assertEqual(summary["master_connection_status"], "awaiting_hardware")
+
+    def test_live_state_requires_recent_telemetry_not_registry_status(self):
+        now = datetime.fromisoformat("2026-12-02T00:01:00+00:00")
+        self.assertTrue(main._iot_activity_is_live("2026-12-02T00:00:30Z", now=now))
+        self.assertFalse(main._iot_activity_is_live("2026-12-02T00:00:00Z", now=now))
+        self.assertFalse(main._iot_activity_is_live(None, now=now))
 
     def test_product_binding_requires_both_systems_for_each_esp(self):
         rows = [
