@@ -909,7 +909,7 @@ def _summarize_iot_core_device_pair(device_rows):
         status = "incomplete_or_mismatched"
     elif not backups:
         status = "master_only"
-    elif backup_peer != master_key:
+    elif not master_key or not backup.get("device_key") or backup.get("device_key") == master_key or backup_peer != master_key:
         status = "incomplete_or_mismatched"
     else:
         status = "valid"
@@ -927,16 +927,27 @@ def _summarize_iot_core_device_pair(device_rows):
 
 
 def _summarize_product_bindings(device_rows):
-    """Report explicit product associations; never infer missing product bindings."""
+    """Report explicit product associations; duplicates and missing keys fail closed."""
     required_products = ("safe_elec", "auto_iot_pro")
     per_device = {}
-    for row in device_rows:
+    for index, row in enumerate(device_rows):
+        raw_key = row.get("device_key")
+        device_key = str(raw_key).strip() if raw_key is not None else ""
+        key = device_key or f"__missing_device_key_{index}"
         declared = row.get("product_systems")
         declared = declared if isinstance(declared, list) else []
         normalized = {str(item).strip().lower() for item in declared}
-        per_device[row.get("device_key") or "unknown"] = {
-            product: product in normalized for product in required_products
+        flags = {
+            product: bool(device_key) and product in normalized
+            for product in required_products
         }
+        if key in per_device:
+            per_device[key] = {
+                product: per_device[key][product] and flags[product]
+                for product in required_products
+            }
+        else:
+            per_device[key] = flags
     complete = bool(device_rows) and all(
         all(product_flags.values()) for product_flags in per_device.values()
     )
