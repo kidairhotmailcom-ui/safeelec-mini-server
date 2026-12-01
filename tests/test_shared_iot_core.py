@@ -151,6 +151,23 @@ class SharedIotCoreTests(unittest.TestCase):
         summary = main._summarize_iot_core_device_pair(rows)
         self.assertEqual(summary["status"], "incomplete_or_mismatched")
 
+    def test_pair_validation_rejects_same_device_as_master_and_backup(self):
+        rows = [
+            {"device_key": "ESP-ONE", "role": "MASTER"},
+            {"device_key": "ESP-ONE", "role": "BACKUP", "partner_device_key": "ESP-ONE"},
+        ]
+        summary = main._summarize_iot_core_device_pair(rows)
+        self.assertEqual(summary["status"], "incomplete_or_mismatched")
+
+    def test_duplicate_product_binding_rows_fail_closed_if_any_row_is_incomplete(self):
+        rows = [
+            {"device_key": "ESP-ONE", "product_systems": ["safe_elec", "auto_iot_pro"]},
+            {"device_key": "ESP-ONE", "product_systems": ["safe_elec"]},
+        ]
+        summary = main._summarize_product_bindings(rows)
+        self.assertEqual(summary["status"], "missing_or_unverified")
+        self.assertFalse(summary["devices"]["ESP-ONE"]["auto_iot_pro"])
+
 
 if __name__ == "__main__":
     unittest.main()
