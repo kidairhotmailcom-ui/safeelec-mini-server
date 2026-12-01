@@ -118,3 +118,12 @@ This section supersedes any earlier wording in this audit that implied AUTO IoT 
 - CircleCI `ci/circleci: validate-python-server` passed on branch HEAD `446ef5bb1180194f05a2ec0dddfcff2041036e1f` after the dual-product binding checks were added.
 - The test suite covers the shared project registry read, valid MASTER/BACKUP pairing, invalid backup peer rejection, both product bindings, missing AUTO IoT binding fail-closed behavior, and exclusion of SAFE-ELEC sensor/relay fields from the AUTO IoT endpoint.
 - This remains software-only validation. The PR is intentionally still draft and unmerged; there has been no Production deploy or live ESP/failover test.
+## Approved metadata-only binding update (2026-12-02)
+
+- The user explicitly approved updating only the existing `metadata` field for the two registered ESP records in the existing project.
+- `SAFE-001` (MASTER) and `SAFE-001-BAK` (BACKUP) now both declare `metadata.product_systems = ["safe_elec", "auto_iot_pro"]`.
+- Existing metadata keys were preserved, including the BACKUP `partner_device_key = SAFE-001`; no device rows were created or deleted.
+- Read-back verification confirmed both records now carry both product associations. MASTER remains `online`; BACKUP remains `pending`.
+- `metadata.sensor_profile_ids` remains absent/null on both devices. This update declares product association only; it does not invent Sensor Profile IDs or sensor specifications.
+- No firmware, relay, OTA, threshold, credentials, Render configuration, schema, new project, or other product was changed.
+- The feature branch CircleCI check remains green. The PR remains draft/unmerged, and no Production Render deployment has been made; the new endpoint code therefore has not yet been released to serve this metadata.
