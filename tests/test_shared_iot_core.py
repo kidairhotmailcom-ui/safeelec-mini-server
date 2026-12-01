@@ -87,5 +87,14 @@ class SharedIotCoreTests(unittest.TestCase):
             self.assertNotIn(forbidden, device)
 
 
+    def test_pair_validation_fails_closed_when_backup_points_to_wrong_master(self):
+        rows = [
+            {"device_key": "ESP-MASTER", "role": "MASTER"},
+            {"device_key": "ESP-BACKUP", "role": "BACKUP", "partner_device_key": "OTHER-MASTER"},
+        ]
+        summary = main._summarize_iot_core_device_pair(rows)
+        self.assertEqual(summary["status"], "incomplete_or_mismatched")
+
+
 if __name__ == "__main__":
     unittest.main()
