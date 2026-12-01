@@ -40,7 +40,7 @@ jobs:
             payload.get("service") == "AUTO IoT PRO" and payload.get("read_only") is True and
             payload.get("iot_project_connected") is False,
             (response.status_code, payload);
-            print("AUTO IoT read-only integration endpoint smoke test passed; separate IoT Core binding remains explicitly unconfigured")'
+            print("AUTO IoT read-only endpoint fail-closed smoke test passed; CI has no live shared-project credentials")'
       - run:
           name: Report validation scope
           command: |
