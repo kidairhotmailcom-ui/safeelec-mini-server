@@ -113,3 +113,8 @@ This section supersedes any earlier wording in this audit that implied AUTO IoT 
 - Both ESPs must explicitly declare both product associations for `product_bindings.status` to become `complete`. Missing declarations remain `missing_or_unverified` (fail-closed).
 - No database rows or metadata were changed. The next safe data step is to verify the intended product-binding representation against the existing project design, then populate only the missing AUTO IoT association with explicit approval; do not add a new table or project by default.
 - The two product-specific sensor profile specifications and exact AUTO IoT URL mapping remain unverified. No profile IDs, sensors, units, payload fields, or URLs have been invented.
+## Latest isolated validation
+
+- CircleCI `ci/circleci: validate-python-server` passed on branch HEAD `446ef5bb1180194f05a2ec0dddfcff2041036e1f` after the dual-product binding checks were added.
+- The test suite covers the shared project registry read, valid MASTER/BACKUP pairing, invalid backup peer rejection, both product bindings, missing AUTO IoT binding fail-closed behavior, and exclusion of SAFE-ELEC sensor/relay fields from the AUTO IoT endpoint.
+- This remains software-only validation. The PR is intentionally still draft and unmerged; there has been no Production deploy or live ESP/failover test.
