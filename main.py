@@ -995,7 +995,12 @@ def load_auto_iot_core_snapshot():
             metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
             role = str(row.get("role") or "unknown").upper()
-            profile_id = metadata.get("sensor_profile_id")
+            profile_ids = metadata.get("sensor_profile_ids")
+            profile_ids = profile_ids if isinstance(profile_ids, dict) else {}
+            sensor_profile_references = {
+                "safe_elec": bool(profile_ids.get("safe_elec")),
+                "auto_iot_pro": bool(profile_ids.get("auto_iot_pro")),
+            }
             device_rows.append({
                 "device_key": row.get("device_key"),
                 "display_name": row.get("display_name"),
@@ -1008,12 +1013,10 @@ def load_auto_iot_core_snapshot():
                 "partner_device_key": metadata.get("partner_device_key") or capabilities.get("failover_peer"),
                 "last_seen_at": row.get("last_seen_at"),
                 "last_telemetry_received_at": latest_received_by_device.get(row.get("id")),
-                "sensor_profile_id": profile_id,
-                "sensor_profile_reference_present": bool(profile_id),
+                "sensor_profile_references": sensor_profile_references,
+                "sensor_profile_reference_present": any(sensor_profile_references.values()),
                 "product_systems": metadata.get("product_systems")
                     if isinstance(metadata.get("product_systems"), list) else [],
-                "sensor_profiles": metadata.get("sensor_profiles")
-                    if isinstance(metadata.get("sensor_profiles"), dict) else {},
             })
 
         return {
