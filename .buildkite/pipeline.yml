@@ -5,7 +5,7 @@ steps:
       set -euo pipefail
       python3 --version
       python3 -m pip install --disable-pip-version-check --target .python-packages -r requirements.txt
-      export PYTHONPATH="$PWD/.python-packages${PYTHONPATH:+:$PYTHONPATH}"
+      export PYTHONPATH="$PWD/.python-packages"
       python3 -m compileall -q main.py tests
       python3 -m unittest discover -s tests -p "test_*.py" -v
     env:
