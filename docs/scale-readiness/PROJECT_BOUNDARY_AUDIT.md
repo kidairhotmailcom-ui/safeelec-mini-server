@@ -1,39 +1,62 @@
 # SAFE-ELEC and AUTO IoT PRO — project boundary and scale-readiness audit
 
-Status: preparation only; no production schema, device or firmware changed.
+Status: preparation only; no production schema, device, firmware, Render setting or secret changed.
 Branch: scale-readiness-audit-20261202
 
-## Product ownership boundary
-SAFE-ELEC owns electrical safety sites, device credentials, device registry, readings, telemetry, relay states, commands, events, firmware authorizations, OTA state and safety alerts. Its tables are the `safe_elec_*` domain, including explicit mapping records where integration with IoT Core is required.
+## Agreed target architecture
 
-AUTO IoT PRO owns its own projects, devices, commands and telemetry in the `iot_core_*` domain. SAFE-ELEC may link a device through an explicit mapping/authorization record; it must not silently assume that every IoT Core device is a SAFE-ELEC device.
+SAFE-ELEC and AUTO IoT PRO are two product entry points using the same Mini Server deployment and one shared Core Engine. They should follow the same lifecycle and API patterns. Product differences belong in explicit, versioned Sensor Profiles and product configuration—not duplicated server implementations.
 
-The products currently share a Mini Server deployment and the inspected Supabase project with JARVIS. Shared hosting does not grant shared data ownership. JARVIS must access either product through explicit authenticated API scopes, not unrestricted table access.
+A Sensor Profile defines the sensors and telemetry fields used by that product, units, validation, sampling expectations, thresholds/alerts and dashboard labels. Safety-critical SAFE-ELEC protections remain product-specific and must not be weakened or inherited by a general IoT profile.
 
-## Evidence observed
-- The Mini Server code has dedicated SAFE-ELEC project lookup, device credential validation, telemetry persistence and an optional IoT Core mapping boundary.
-- Device token validation supports SHA-256 hash comparison with constant-time comparison for database-backed credentials.
-- The current code also contains a hard-coded fallback Flask secret and demo user/password records. These are critical cleanup items; remove them only with a compatible migration and explicit secret rotation/rollout plan.
-- Device registry synchronization reads records into an in-memory list and has no explicit pagination in the inspected path. This is a scale and restart-consistency risk.
-- The shared Supabase project includes both `safe_elec_*` and `iot_core_*` tables; RLS is enabled on inspected tables, but many have no policies. Verify grants, server-only access and every API path before concluding they are protected.
-- The exact table catalog, foreign keys, project_id/device_id ownership predicates and firmware authorization relationships must be reconciled with migrations and all code references.
+Keep product identity and data isolation even while code is shared:
+- Resolve each request to an explicit product key and project ID.
+- Bind every device credential to one product/project/device.
+- Keep device registry, telemetry, commands, events and ownership scoped to that product/project.
+- Reject unknown profiles, unknown devices and cross-product/cross-project access by default.
+- Keep the two product URLs as entry points to the same deployment; do not create another Render service or Supabase project for this preparation.
 
-## Required work before production rollout
-1. Keep SAFE-ELEC and AUTO IoT PRO as separate logical tenants/domains with explicit project IDs and ownership checks at every read/write.
-2. Prove device isolation: device A cannot read or command device B; project A cannot access project B; SAFE-ELEC cannot adopt an IoT Core device without an authorized mapping.
-3. Remove demo credentials and fallback secrets through a staged compatibility plan; rotate secrets in the hosting environment and invalidate old credentials safely.
-4. Add pagination and bounded batch sizes to registry and telemetry queries; avoid loading the entire device fleet into process memory.
-5. Make device command delivery durable and idempotent; record command state, expiry, acknowledgement, retries and audit evidence.
-6. Verify telemetry retention, indexes, partitioning options and bounded aggregation before high-volume rollout.
-7. Add tests for invalid/revoked tokens, replay, cross-device access, cross-project access, unauthorized firmware handoff, relay fail-safe behavior and restart recovery.
-8. Verify backup/restore and a safe firmware rollback procedure before OTA changes.
-9. Run the service test suite and Buildkite pipeline. Do not claim scale readiness without load-test evidence and measured instance/database limits.
+## Verified current implementation and deployment
+
+- Render lists one active Mini Server web service: `safeelec-mini-server`, service ID `srv-dav7emrtqb8s739h4m70`, repository `kidairhotmailcom-ui/safeelec-mini-server`, branch `main`, Python runtime, Free plan.
+- Its configured start command is `gunicorn --bind 0.0.0.0:$PORT main:app`. Therefore `main.py` is the active Flask entry point. The root `server.js` file is legacy Python/Flask code despite its `.js` extension and is not the configured Render entry point.
+- The service record returned one Render URL: `https://safeelec-mini-server.onrender.com`. The Render service response did not expose a second custom domain, so the second product URL/domain still needs to be verified separately before host-based product routing can be implemented safely.
+- `main.py` contains SAFE-ELEC device authentication, a SAFE-ELEC project lookup, device registry sync, telemetry persistence and SAFE-ELEC dashboard/control routes.
+- AUTO IoT appears in the active `main.py` as a read-only JARVIS endpoint at `/api/jarvis/v1/auto-iot/health`. It reads `iot_core_projects`, `safe_elec_iot_core_mappings` and `iot_core_telemetry`; it does not currently provide a second complete product UI/API lifecycle in this repository.
+- The active AUTO IoT endpoint reports `read_only: true`; the existing CircleCI configuration only smoke-tests this read-only integration endpoint with IoT Core deliberately unconfigured. This is not evidence that the full AUTO IoT product is implemented or hardware-tested.
+- The active SAFE-ELEC code has a hard-coded fallback Flask secret and demo user/password records. These are critical security risks. Do not remove them blindly: prepare a backward-compatible authentication migration and rotate hosting secrets with an explicit rollout plan.
+- SAFE-ELEC device registry synchronization reads the registry into process memory and the inspected request has no pagination. This is a scale and restart-consistency risk.
+- The current code has one shared `TEMPLATE`/sensor model and product-specific SAFE-ELEC thresholds; a profile abstraction is not yet implemented. Do not map generic IoT readings into electrical safety fields unless the selected profile explicitly defines that mapping and units.
+
+## Required implementation sequence (branch only)
+
+1. Inventory all current routes, request payloads, field aliases, sensor calculations, alert/relay behavior, migrations and firmware contracts before refactoring.
+2. Define a versioned Sensor Profile contract with explicit product key, profile ID/version, sensor key, unit, data type, validation range, display metadata and alert policy. Keep electrical protection rules isolated to SAFE-ELEC.
+3. Extract shared device lifecycle, authentication boundary, telemetry normalization, online state and API response handling into a shared Core Engine without changing existing SAFE-ELEC payload compatibility.
+4. Add product-specific SAFE-ELEC and AUTO IoT profiles. Unknown/missing profiles must fail closed; do not silently fall back to SAFE-ELEC.
+5. Route the two product entry points to the same engine using verified host/domain configuration. Until the second URL is confirmed, do not invent a host name or implement hostname-based dispatch.
+6. Keep data access tenant-scoped. Verify every query includes the correct project/product/device scope; explicit SAFE-ELEC↔IoT mapping is required wherever records are linked.
+7. Add regression tests for legacy SAFE-ELEC payload compatibility, profile selection, sensor conversion/units, threshold isolation, invalid/revoked credentials, replay, cross-device and cross-project access, telemetry persistence failure, command authorization and restart recovery.
+8. Add bounded pagination for registry and telemetry reads; do not rely on an unbounded in-memory fleet snapshot.
+9. Review command durability, acknowledgement, expiry, idempotency, retries and audit trail. Preserve fail-safe relay behavior.
+10. Run dependency checks, Python compile, Flask health smoke tests and the repository CI pipeline. Then test both product profiles with simulated payloads. Physical sensor, relay, firmware and OTA tests require hardware and must be reported separately.
+
+## Existing security and database risks to resolve in a staged plan
+
+- The shared Supabase project contains both `safe_elec_*` and `iot_core_*` domains. RLS enabled alone is not proof of isolation; verify grants, policy predicates, service-role usage and every server API path.
+- SAFE-ELEC token validation supports SHA-256 hash comparison with constant-time comparison for database-backed credentials. Verify project scope is applied to credential lookup and not only project existence.
+- The migration `20261121000100_safe_elec_native_data_tables.sql` creates explicit SAFE-ELEC project/device credential/telemetry records and an explicit IoT Core mapping. Review its data backfill and foreign-key changes against the live catalog before any migration is applied.
+- Verify all project_id/device_id ownership predicates, foreign keys, indexes, RLS policies and SECURITY DEFINER grants against the live schema.
+- Do not commit device tokens, Flask secret, SMTP/LINE credentials, Supabase service-role key or customer/device PII.
 
 ## Non-negotiable safety rules
-- Never send a relay command, change electrical safety thresholds, authorize firmware or perform OTA during this preparation work.
-- Do not commit device tokens, Flask secret, SMTP/LINE credentials, Supabase service-role key or customer/device PII.
-- Do not change Production tables, secrets, Render configuration or firmware in this branch.
-- Shared Mini Server deployment must retain strict SAFE-ELEC vs AUTO IoT PRO authorization and data boundaries.
 
-## Current completion state
-This document records the verified current-state observations and work plan. It does not claim that credentials were rotated, code was fixed, devices were tested, migrations applied or scale tests passed.
+- Never send a relay command, change electrical safety thresholds, authorize firmware or perform OTA during this preparation work.
+- Do not change Production tables, secrets, Render configuration or firmware in this branch.
+- Do not create a new Render service, Supabase project or paid preview environment.
+- Shared code does not mean shared permissions or shared customer/device data.
+- Do not claim the two product URLs are configured until both have been verified against the actual Render/domain configuration.
+
+## Completion status
+
+This is a verified current-state audit and implementation specification, not a code-completion claim. No shared Core Engine refactor, Sensor Profile implementation, production migration, secret rotation, hardware test or CI run was performed by this document update.
