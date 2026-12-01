@@ -881,24 +881,48 @@ def jarvis_integration_health():
     }), 200
 
 
+def _iot_activity_is_live(timestamp, now=None, freshness_seconds=90):
+    """Treat a device as live only when telemetry is recent; registry labels alone are insufficient."""
+    if not timestamp:
+        return False
+    try:
+        observed = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            observed = observed.astimezone()
+        current = now or datetime.now().astimezone()
+        if current.tzinfo is None:
+            current = current.astimezone()
+        age_seconds = (current - observed).total_seconds()
+        return 0 <= age_seconds <= freshness_seconds
+    except (TypeError, ValueError):
+        return False
+
+
 def _summarize_iot_core_device_pair(device_rows):
-    """Validate the one-project ESP32 MASTER/BACKUP pair without changing it."""
+    """Validate the registered MASTER/BACKUP relationship while allowing MASTER-only operation."""
     masters = [row for row in device_rows if row.get("role") == "MASTER"]
     backups = [row for row in device_rows if row.get("role") == "BACKUP"]
-    backup_peer = None
-    if len(backups) == 1:
-        backup_peer = backups[0].get("partner_device_key")
-    valid = (
-        len(device_rows) == 2
-        and len(masters) == 1
-        and len(backups) == 1
-        and backup_peer == masters[0].get("device_key")
-    )
+    master_key = masters[0].get("device_key") if len(masters) == 1 else None
+    backup_peer = backups[0].get("partner_device_key") if len(backups) == 1 else None
+
+    if len(masters) != 1 or len(backups) > 1:
+        status = "incomplete_or_mismatched"
+    elif not backups:
+        status = "master_only"
+    elif backup_peer != master_key:
+        status = "incomplete_or_mismatched"
+    else:
+        status = "valid"
+
+    backup = backups[0] if len(backups) == 1 else {}
     return {
-        "status": "valid" if valid else "incomplete_or_mismatched",
-        "master_device_key": masters[0].get("device_key") if len(masters) == 1 else None,
-        "backup_device_key": backups[0].get("device_key") if len(backups) == 1 else None,
+        "status": status,
+        "master_device_key": master_key,
+        "master_connection_status": masters[0].get("hardware_connection_status", "awaiting_hardware") if len(masters) == 1 else "unknown",
+        "backup_device_key": backup.get("device_key"),
         "backup_peer_key": backup_peer,
+        "backup_registry_status": backup.get("registry_status"),
+        "backup_connection_status": backup.get("hardware_connection_status", "awaiting_hardware") if backup else "not_registered",
     }
 
 
@@ -1013,6 +1037,7 @@ def load_auto_iot_core_snapshot():
                 "partner_device_key": metadata.get("partner_device_key") or capabilities.get("failover_peer"),
                 "last_seen_at": row.get("last_seen_at"),
                 "last_telemetry_received_at": latest_received_by_device.get(row.get("id")),
+                "hardware_connection_status": "live" if _iot_activity_is_live(latest_received_by_device.get(row.get("id"))) else "awaiting_hardware",
                 "sensor_profile_references": sensor_profile_references,
                 "sensor_profile_reference_present": any(sensor_profile_references.values()),
                 "product_systems": metadata.get("product_systems")
