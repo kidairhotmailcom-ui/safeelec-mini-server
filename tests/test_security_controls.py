@@ -79,6 +79,22 @@ class SecurityControlTests(unittest.TestCase):
             json={"device_id": "UNKNOWN", "zone": "z1", "state": False})
         self.assertEqual(response.status_code, 404)
 
+    def test_login_form_issues_csrf_token_and_rejects_missing_token(self):
+        client = self._client()
+        response = client.get("/login")
+        self.assertEqual(response.status_code, 200)
+        with client.session_transaction() as sess:
+            self.assertTrue(sess.get("login_csrf_token"))
+        response = client.post("/do_login", data={"username": "admin", "password": "anything"})
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("username", dict(client.session_transaction().__enter__()))
+
+    def test_customer_cannot_trigger_admin_email_test(self):
+        client = self._client()
+        self._login_session(client, username="cust0891", role="customer")
+        response = client.get("/admin/test-email")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "ADMIN_REQUIRED")
     def test_pbkdf2_password_hash_verification(self):
         salt = "security-test-salt"
         iterations = 100000
