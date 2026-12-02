@@ -1,0 +1,16 @@
+steps:
+  - label: ":python: SAFE-ELEC / AUTO IoT PRO validation"
+    key: "python-validation"
+    command: |
+      set -euo pipefail
+
+      python3 --version
+      python3 -m pip install --disable-pip-version-check --target "$PWD/.python-packages" -r requirements.txt
+
+      export PYTHONPATH="$PWD/.python-packages"
+      python3 -c "import flask; print('Flask:', flask.__version__)"
+
+      python3 -m compileall -q main.py tests
+      python3 -m unittest discover -s tests -p "test_*.py" -v
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"

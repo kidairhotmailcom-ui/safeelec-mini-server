@@ -71,10 +71,20 @@ def _safe_elec_token_valid(device_key, token):
 def sync_safe_elec_device_registry():
     global _safe_elec_registry_last_sync
     if not _db_enabled() or time.time()-_safe_elec_registry_last_sync<30: return
-    if not _safe_elec_project_id(): return
+    project_id = _safe_elec_project_id()
+    if not project_id: return
     try:
+        mapping_res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_iot_core_mappings",headers=_db_headers(),
+          params={"safe_elec_project_id":f"eq.{project_id}","mapping_status":"eq.active","select":"device_id"},timeout=8)
+        mapping_res.raise_for_status()
+        device_keys=[row.get("device_id") for row in mapping_res.json() if row.get("device_id")]
+        if not device_keys:
+            _safe_elec_registry_last_sync=time.time()
+            print("[SAFE_ELEC] registry synced: 0 mapped device(s)")
+            return
+        device_filter="in.("+",".join(device_keys)+")"
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers=_db_headers(),
-          params={"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
+          params={"device_id":device_filter,"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
         res.raise_for_status(); rows=res.json()
         for row in rows:
             key=row["device_id"]; dev=next((item for item in devices if item.get("device_id")==key),None)
@@ -881,14 +891,91 @@ def jarvis_integration_health():
     }), 200
 
 
+def _iot_activity_is_live(timestamp, now=None, freshness_seconds=45):
+    """Treat a device as live only when telemetry is recent; registry labels alone are insufficient."""
+    if not timestamp:
+        return False
+    try:
+        observed = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            observed = observed.astimezone()
+        current = now or datetime.now().astimezone()
+        if current.tzinfo is None:
+            current = current.astimezone()
+        age_seconds = (current - observed).total_seconds()
+        return 0 <= age_seconds <= freshness_seconds
+    except (TypeError, ValueError):
+        return False
+
+
+def _summarize_iot_core_device_pair(device_rows):
+    """Validate the registered MASTER/BACKUP relationship while allowing MASTER-only operation."""
+    masters = [row for row in device_rows if row.get("role") == "MASTER"]
+    backups = [row for row in device_rows if row.get("role") == "BACKUP"]
+    master_key = masters[0].get("device_key") if len(masters) == 1 else None
+    backup = backups[0] if len(backups) == 1 else {}
+    backup_peer = backup.get("partner_device_key")
+
+    if len(masters) != 1 or len(backups) > 1:
+        status = "incomplete_or_mismatched"
+    elif not backups:
+        status = "master_only"
+    elif not master_key or not backup.get("device_key") or backup.get("device_key") == master_key or backup_peer != master_key:
+        status = "incomplete_or_mismatched"
+    else:
+        status = "valid"
+
+    return {
+        "status": status,
+        "master_device_key": master_key,
+        "master_connection_status": masters[0].get("hardware_connection_status", "awaiting_hardware") if len(masters) == 1 else "unknown",
+        "backup_device_key": backup.get("device_key"),
+        "backup_peer_key": backup_peer,
+        "backup_registry_status": backup.get("registry_status"),
+        "backup_connection_status": backup.get("hardware_connection_status", "awaiting_hardware") if backup else "not_registered",
+    }
+
+
+def _summarize_product_bindings(device_rows):
+    """Report explicit product associations; duplicates and missing keys fail closed."""
+    required_products = ("safe_elec", "auto_iot_pro")
+    per_device = {}
+    for index, row in enumerate(device_rows):
+        raw_key = row.get("device_key")
+        device_key = str(raw_key).strip() if raw_key is not None else ""
+        key = device_key or f"__missing_device_key_{index}"
+        declared = row.get("product_systems")
+        declared = declared if isinstance(declared, list) else []
+        normalized = {str(item).strip().lower() for item in declared}
+        flags = {
+            product: bool(device_key) and product in normalized
+            for product in required_products
+        }
+        if key in per_device:
+            per_device[key] = {
+                product: per_device[key][product] and flags[product]
+                for product in required_products
+            }
+        else:
+            per_device[key] = flags
+    complete = bool(device_rows) and all(
+        all(product_flags.values()) for product_flags in per_device.values()
+    )
+    return {
+        "status": "complete" if complete else "missing_or_unverified",
+        "required_products": list(required_products),
+        "devices": per_device,
+    }
+
 def load_auto_iot_core_snapshot():
-    """Read AUTO IoT Core project, device mappings and telemetry without writes."""
+    """Read the shared IoT Core project/device registry without SAFE-ELEC field mapping."""
     project_key = os.environ.get("IOT_PROJECT_KEY", "").strip()
     if not _db_enabled() or not project_key:
         return {
             "configured": False, "connected": False,
             "reason": "IOT_CORE_ENVIRONMENT_NOT_CONFIGURED",
-            "mapped_devices": [], "telemetry_rows": []
+            "project_key": None, "project_status": None,
+            "devices": [], "device_pair": {"status": "unconfigured"}
         }
     try:
         project_response = requests.get(
@@ -903,103 +990,105 @@ def load_auto_iot_core_snapshot():
             return {
                 "configured": True, "connected": False,
                 "reason": "IOT_CORE_PROJECT_NOT_FOUND",
-                "mapped_devices": [], "telemetry_rows": []
+                "project_key": project_key, "project_status": None,
+                "devices": [], "device_pair": {"status": "unconfigured"}
             }
         iot_project = project_rows[0]
-        safe_project_id = _safe_elec_project_id()
-        if not safe_project_id:
+        if iot_project.get("status") != "active":
             return {
                 "configured": True, "connected": False,
-                "reason": "SAFE_ELEC_PROJECT_NOT_FOUND",
-                "project_key": project_key, "mapped_devices": [], "telemetry_rows": []
+                "reason": "IOT_CORE_PROJECT_NOT_ACTIVE",
+                "project_key": project_key, "project_status": iot_project.get("status"),
+                "devices": [], "device_pair": {"status": "unconfigured"}
             }
-        mapping_response = requests.get(
-            f"{SUPABASE_URL}/rest/v1/safe_elec_iot_core_mappings",
+
+        devices_response = requests.get(
+            f"{SUPABASE_URL}/rest/v1/iot_core_devices",
             headers=_db_headers(),
             params={
-                "safe_elec_project_id": f"eq.{safe_project_id}",
-                "mapping_status": "eq.active",
-                "select": "device_id,iot_core_device_id,mapping_status",
+                "project_id": f"eq.{iot_project['id']}",
+                "select": "id,device_key,display_name,device_type,hardware_model,role,status,capabilities,metadata,last_seen_at,firmware_version",
+                "order": "registered_at.asc",
                 "limit": "100"
             },
             timeout=8
         )
-        mapping_response.raise_for_status()
-        mappings = mapping_response.json()
+        devices_response.raise_for_status()
+        core_devices = devices_response.json()
+
         telemetry_response = requests.get(
             f"{SUPABASE_URL}/rest/v1/iot_core_telemetry",
             headers=_db_headers(),
             params={
                 "project_id": f"eq.{iot_project['id']}",
-                "select": "device_id,observed_at,received_at,payload",
+                "select": "device_id,received_at",
                 "order": "received_at.desc",
-                "limit": "100"
+                "limit": "500"
             },
             timeout=8
         )
         telemetry_response.raise_for_status()
         telemetry_rows = telemetry_response.json()
-        mapped_by_iot_id = {row["iot_core_device_id"]: row for row in mappings}
-        latest_by_local_device = {}
+        latest_received_by_device = {}
         for row in telemetry_rows:
-            mapping = mapped_by_iot_id.get(row.get("device_id"))
-            if mapping and mapping["device_id"] not in latest_by_local_device:
-                latest_by_local_device[mapping["device_id"]] = row
+            device_uuid = row.get("device_id")
+            if device_uuid and device_uuid not in latest_received_by_device:
+                latest_received_by_device[device_uuid] = row.get("received_at")
+
+        device_rows = []
+        for row in core_devices:
+            metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            capabilities = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+            role = str(row.get("role") or "unknown").upper()
+            profile_ids = metadata.get("sensor_profile_ids")
+            profile_ids = profile_ids if isinstance(profile_ids, dict) else {}
+            sensor_profile_references = {
+                "safe_elec": bool(profile_ids.get("safe_elec")),
+                "auto_iot_pro": bool(profile_ids.get("auto_iot_pro")),
+            }
+            device_rows.append({
+                "device_key": row.get("device_key"),
+                "display_name": row.get("display_name"),
+                "device_type": row.get("device_type"),
+                "hardware_model": row.get("hardware_model"),
+                "role": role,
+                "registry_status": row.get("status"),
+                "firmware_version": row.get("firmware_version"),
+                "capabilities": capabilities,
+                "partner_device_key": metadata.get("partner_device_key") or capabilities.get("failover_peer"),
+                "last_seen_at": row.get("last_seen_at"),
+                "last_telemetry_received_at": latest_received_by_device.get(row.get("id")),
+                "hardware_connection_status": "live" if _iot_activity_is_live(latest_received_by_device.get(row.get("id"))) else "awaiting_hardware",
+                "sensor_profile_references": sensor_profile_references,
+                "sensor_profile_reference_present": any(sensor_profile_references.values()),
+                "product_systems": metadata.get("product_systems")
+                    if isinstance(metadata.get("product_systems"), list) else [],
+            })
+
         return {
             "configured": True, "connected": True,
             "project_key": project_key,
             "project_status": iot_project.get("status"),
-            "mapped_devices": mappings,
-            "telemetry_rows": telemetry_rows,
-            "latest_by_local_device": latest_by_local_device
+            "devices": device_rows,
+            "device_pair": _summarize_iot_core_device_pair(device_rows),
+            "product_bindings": _summarize_product_bindings(device_rows),
         }
     except Exception as exc:
         print(f"[AUTO_IOT] read-only Core lookup failed: {type(exc).__name__}")
         return {
             "configured": True, "connected": False,
             "reason": "IOT_CORE_READ_FAILED",
-            "mapped_devices": [], "telemetry_rows": []
+            "project_key": project_key, "project_status": None,
+            "devices": [], "device_pair": {"status": "unavailable"}
         }
 
 
 @app.route("/api/jarvis/v1/auto-iot/health", methods=["GET"])
 @jarvis_api_required
 def jarvis_auto_iot_health():
-    """Authenticated, read-only AUTO IoT PRO view using the existing IoT Core."""
+    """Authenticated, read-only view of the shared IoT Core registry."""
     snapshot = load_auto_iot_core_snapshot()
-    mappings_by_device = {
-        row["device_id"]: row for row in snapshot.get("mapped_devices", [])
-    }
-    latest_by_device = snapshot.get("latest_by_local_device", {})
-    device_rows = []
-    for dev in devices:
-        device_id = dev.get("device_id")
-        mapping = mappings_by_device.get(device_id, {})
-        latest = latest_by_device.get(device_id, {})
-        device_rows.append({
-            "device_id": device_id,
-            "role": dev.get("role"),
-            "is_online": bool(dev.get("is_online")),
-            "status": dev.get("status_summary"),
-            "alert_level": dev.get("alert_level"),
-            "last_seen": dev["last_seen"].astimezone().isoformat() if dev.get("last_seen") else None,
-            "last_updated": dev.get("last_updated"),
-            "current_temp": dev.get("current_temp"),
-            "humidity": dev.get("humidity"),
-            "v_l1_l2": dev.get("v_l1_l2"),
-            "v_l2_l3": dev.get("v_l2_l3"),
-            "v_l3_l1": dev.get("v_l3_l1"),
-            "a_l1": dev.get("a_l1"),
-            "a_l2": dev.get("a_l2"),
-            "a_l3": dev.get("a_l3"),
-            "power_kw": dev.get("power_kw"),
-            "firmware_version": dev.get("firmware_version"),
-            "iot_core_device_id": mapping.get("iot_core_device_id"),
-            "iot_core_mapping_status": mapping.get("mapping_status"),
-            "iot_core_last_received_at": latest.get("received_at"),
-            "iot_core_last_observed_at": latest.get("observed_at"),
-            "iot_core_payload": latest.get("payload"),
-        })
+    device_rows = snapshot.get("devices", [])
     return jsonify({
         "ok": True,
         "service": "AUTO IoT PRO",
@@ -1012,10 +1101,13 @@ def jarvis_auto_iot_health():
         "iot_project_connected": snapshot.get("connected", False),
         "iot_project_key": snapshot.get("project_key"),
         "iot_project_status": snapshot.get("project_status"),
-        "iot_core_devices_mapped": len(snapshot.get("mapped_devices", [])),
-        "iot_core_telemetry_rows_loaded": len(snapshot.get("telemetry_rows", [])),
         "iot_core_connection_error": snapshot.get("reason"),
         "registered_devices_loaded": len(device_rows),
+        "device_pair": snapshot.get("device_pair", {"status": "unavailable"}),
+        "product_bindings": snapshot.get("product_bindings", {"status": "unavailable"}),
+        "sensor_profile_references_present": sum(
+            1 for row in device_rows if row.get("sensor_profile_reference_present")
+        ),
         "devices": device_rows,
     }), 200
 
