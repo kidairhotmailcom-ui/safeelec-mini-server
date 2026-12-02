@@ -903,7 +903,8 @@ def _summarize_iot_core_device_pair(device_rows):
     masters = [row for row in device_rows if row.get("role") == "MASTER"]
     backups = [row for row in device_rows if row.get("role") == "BACKUP"]
     master_key = masters[0].get("device_key") if len(masters) == 1 else None
-    backup_peer = backups[0].get("partner_device_key") if len(backups) == 1 else None
+    backup = backups[0] if len(backups) == 1 else {}
+    backup_peer = backup.get("partner_device_key")
 
     if len(masters) != 1 or len(backups) > 1:
         status = "incomplete_or_mismatched"
@@ -914,7 +915,6 @@ def _summarize_iot_core_device_pair(device_rows):
     else:
         status = "valid"
 
-    backup = backups[0] if len(backups) == 1 else {}
     return {
         "status": status,
         "master_device_key": master_key,
