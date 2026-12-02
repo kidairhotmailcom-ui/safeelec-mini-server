@@ -1325,6 +1325,8 @@ def get_devices():
                 device["telemetry_received_at"] = None
                 device["telemetry_age_seconds"] = None
                 device["telemetry_stale"] = True
+                device["is_online"] = False
+                device["status_summary"] = "offline"
                 device["telemetry_error"] = type(exc).__name__
         else:
             device["telemetry_status"] = "unverified"
