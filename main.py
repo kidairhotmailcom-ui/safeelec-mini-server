@@ -1,6 +1,7 @@
 from flask import Flask, request, jsonify, render_template_string, session, redirect, url_for, send_file, Response
 from flask_cors import CORS
 from datetime import datetime
+import secrets
 import requests
 import smtplib
 from email.mime.text import MIMEText
@@ -54,8 +55,13 @@ def _safe_elec_project_id():
         print(f"[SAFE_ELEC] project lookup failed: {type(exc).__name__}"); return None
 
 def _safe_elec_device_record(device_key):
-    if not _db_enabled() or not _safe_elec_project_id(): return None
+    project_id = _safe_elec_project_id()
+    if not _db_enabled() or not project_id or not device_key: return None
     try:
+        mapping = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_iot_core_mappings", headers=_db_headers(),
+          params={"device_id":f"eq.{device_key}","safe_elec_project_id":f"eq.{project_id}","mapping_status":"eq.active","select":"device_id","limit":"1"},timeout=8)
+        mapping.raise_for_status()
+        if not mapping.json(): return None
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",headers=_db_headers(),
           params={"device_id":f"eq.{device_key}","is_active":"eq.true","select":"device_id,token_hash,is_active","limit":"1"},timeout=8)
         res.raise_for_status(); rows=res.json(); return rows[0] if rows else None
@@ -162,9 +168,16 @@ def device_api_required(fn):
 
     return wrapper
 
+_IS_RENDER = bool(os.environ.get("RENDER_SERVICE_ID") or os.environ.get("RENDER"))
+_SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+if _IS_RENDER and not _SECRET_KEY:
+    raise RuntimeError("SECRET_KEY must be configured in the Render environment")
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "SAFE-ELEC-2026-SECRET-KEY-CHANGE-ME-PLEASE")
-CORS(app, supports_credentials=True)
+app.secret_key = _SECRET_KEY or ("development-only-" + secrets.token_urlsafe(48))
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=_IS_RENDER, SESSION_COOKIE_SAMESITE="Lax")
+_ALLOWED_CORS_ORIGINS = [origin.strip() for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if origin.strip()]
+if _ALLOWED_CORS_ORIGINS:
+    CORS(app, origins=_ALLOWED_CORS_ORIGINS, supports_credentials=True)
 
 USER_DB = {
     "admin": {"password": "123456", "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
@@ -172,6 +185,28 @@ USER_DB = {
     "cust0002": {"password": "123456", "name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
     "cust0004": {"password": "123456", "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
 }
+
+# Production requires PBKDF2 password hashes supplied through Render environment.
+# Legacy plaintext test credentials are accepted only outside Render.
+_USER_PASSWORD_HASHES = json.loads(os.environ.get("USER_PASSWORD_HASHES_JSON", "{}"))
+if _IS_RENDER and not _USER_PASSWORD_HASHES:
+    raise RuntimeError("USER_PASSWORD_HASHES_JSON must contain PBKDF2 hashes in Production")
+
+def verify_user_password(username, password):
+    encoded = _USER_PASSWORD_HASHES.get(username)
+    if encoded:
+        try:
+            algorithm, iterations, salt, expected = encoded.split("$", 3)
+            if algorithm != "pbkdf2_sha256":
+                return False
+            actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), int(iterations)).hex()
+            return hmac.compare_digest(actual, expected)
+        except (TypeError, ValueError):
+            return False
+    if _IS_RENDER:
+        return False
+    account = USER_DB.get(username)
+    return bool(account and hmac.compare_digest(account["password"], password))
 
 CONFIG = {
     "SYSTEM_NAME": "SAFE-ELEC Smart Energy System",
@@ -1407,10 +1442,14 @@ button:active { transform: scale(0.97); }
 def do_login():
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
-    if username in USER_DB and USER_DB[username]["password"] == password:
+    if username in USER_DB and verify_user_password(username, password):
+        session.clear()
         session["username"] = username
+        session["role"] = "admin" if username == "admin" else "customer"
         session["cust_id"] = USER_DB[username]["customer_id"]
         session["name"] = USER_DB[username]["name"]
+        session["csrf_token"] = secrets.token_urlsafe(32)
+        session.permanent = True
         return redirect("/dashboard")
     return redirect("/login?err=ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
 
@@ -1423,6 +1462,7 @@ def logout():
 def dashboard():
     if "username" not in session:
         return redirect("/login")
+    session.setdefault("csrf_token", secrets.token_urlsafe(32))
     return render_template_string("""
 <!DOCTYPE html>
 <html lang="th">
@@ -1499,6 +1539,14 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 let all = [];
 let currentView = 'mini';
 const CONFIG_SITE_TYPES = """ + json.dumps(CONFIG["SITE_TYPES"], ensure_ascii=False) + """;
+const CSRF_TOKEN = """ + json.dumps(session["csrf_token"]) + """;
+const _fetch = window.fetch.bind(window);
+window.fetch = (url, options = {}) => {
+  if (String(url).startsWith("/api/command/set") && options.method === "POST") {
+    options.headers = {...(options.headers || {}), "X-CSRF-Token": CSRF_TOKEN};
+  }
+  return _fetch(url, options);
+};
 
 async function load(){
   const res = await fetch('/api/devices');
@@ -1614,14 +1662,24 @@ relay_state = {
 }
 @app.route("/api/command/set", methods=["POST"])
 def set_command():
-    data = request.get_json(force=True)
-    dev_id = data.get("device_id", "SAFE-001")
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
+    expected_csrf = session.get("csrf_token", "")
+    supplied_csrf = request.headers.get("X-CSRF-Token", "")
+    if not expected_csrf or not supplied_csrf or not hmac.compare_digest(expected_csrf, supplied_csrf):
+        return jsonify({"ok": False, "error": "CSRF_VALIDATION_FAILED"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_JSON"}), 400
+    dev_id = str(data.get("device_id", "")).strip()
     zone = data.get("zone")
-    state = data.get("state", True)
+    state = data.get("state")
+    if not isinstance(state, bool):
+        return jsonify({"ok": False, "error": "INVALID_STATE"}), 400
     if dev_id in relay_state and zone in relay_state[dev_id]:
-        relay_state[dev_id][zone] = bool(state)
-        return jsonify({"ok": True, zone: state})
-    return jsonify({"ok": False, "error": "ไม่พบอุปกรณ์หรือโซน"}), 404
+        relay_state[dev_id][zone] = state
+        return jsonify({"ok": True, "device_id": dev_id, zone: state})
+    return jsonify({"ok": False, "error": "DEVICE_OR_ZONE_NOT_FOUND"}), 404
 
 # --- API ส่งคำสั่งให้ ESP ---
 @app.route("/api/command", methods=["GET"])
