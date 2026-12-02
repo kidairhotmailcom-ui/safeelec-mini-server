@@ -71,10 +71,11 @@ def _safe_elec_token_valid(device_key, token):
 def sync_safe_elec_device_registry():
     global _safe_elec_registry_last_sync
     if not _db_enabled() or time.time()-_safe_elec_registry_last_sync<30: return
-    if not _safe_elec_project_id(): return
+    project_id = _safe_elec_project_id()
+    if not project_id: return
     try:
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers=_db_headers(),
-          params={"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
+          params={"project_id":f"eq.{project_id}","select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
         res.raise_for_status(); rows=res.json()
         for row in rows:
             key=row["device_id"]; dev=next((item for item in devices if item.get("device_id")==key),None)
@@ -101,7 +102,7 @@ def sync_safe_elec_device_registry():
             if bool(row.get("is_online")) != online_now:
                 try:
                     requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=5).raise_for_status()
+                      params={"project_id":f"eq.{project_id}","device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=5).raise_for_status()
                 except Exception as exc:
                     print(f"[SAFE_ELEC] online-state persistence failed: {type(exc).__name__}")
         _safe_elec_registry_last_sync=time.time()
