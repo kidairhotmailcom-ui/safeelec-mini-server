@@ -87,7 +87,8 @@ class SecurityControlTests(unittest.TestCase):
             self.assertTrue(sess.get("login_csrf_token"))
         response = client.post("/do_login", data={"username": "admin", "password": "anything"})
         self.assertEqual(response.status_code, 302)
-        self.assertNotIn("username", dict(client.session_transaction().__enter__()))
+        with client.session_transaction() as sess:
+            self.assertNotIn("username", sess)
 
     def test_customer_cannot_trigger_admin_email_test(self):
         client = self._client()
