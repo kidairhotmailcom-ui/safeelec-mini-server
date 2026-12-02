@@ -1432,7 +1432,7 @@ button:active { transform: scale(0.97); }
 
         <form method="post" action="/do_login">
             <input type="hidden" name="csrf_token" value="{{ login_csrf_token }}">
-            <input type="text" name="username" placeholder="ชื่อผู้ใช้" required
+            <input type="text" name="username" placeholder="ชื่อผู้ใช้" required>
             <input type="password" name="password" placeholder="รหัสผ่าน" required>
             <button type="submit">เข้าสู่ระบบ</button>
             {% if err %}<div class="err">{{err}}</div>{% endif %}
