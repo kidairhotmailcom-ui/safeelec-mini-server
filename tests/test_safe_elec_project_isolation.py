@@ -63,14 +63,19 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(scoped_devices, [])
 
     def test_device_credential_lookup_requires_active_safe_elec_project_and_device(self):
-        response = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
+        mapping = FakeResponse([{"device_id": "SAFE-DEVICE"}])
+        credential = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
-             patch("main.requests.get", return_value=response) as get:
+             patch("main.requests.get", side_effect=[mapping, credential]) as get:
             record = main._safe_elec_device_record("SAFE-DEVICE")
 
         self.assertEqual(record["device_id"], "SAFE-DEVICE")
-        params = get.call_args.kwargs["params"]
+        self.assertEqual(get.call_count, 2)
+        mapping_params = get.call_args_list[0].kwargs["params"]
+        self.assertEqual(mapping_params["safe_elec_project_id"], "eq.safe-project-42")
+        self.assertEqual(mapping_params["mapping_status"], "eq.active")
+        params = get.call_args_list[1].kwargs["params"]
         self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
         self.assertEqual(params["is_active"], "eq.true")
 
