@@ -136,6 +136,101 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
     except Exception as exc:
         print(f"[SAFE_ELEC] telemetry persistence failed: {type(exc).__name__}"); return False
 
+def _latest_safe_elec_telemetry(device_key):
+    """Read the authoritative latest received telemetry, independent of web worker memory."""
+    if not _db_enabled():
+        return None
+    project_id = _safe_elec_project_id()
+    if not project_id:
+        raise requests.RequestException("SAFE_ELEC_PROJECT_UNAVAILABLE")
+    response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/safe_elec_telemetry",
+        headers=_db_headers(),
+        params={
+            "project_id": f"eq.{project_id}",
+            "device_id": f"eq.{device_key}",
+            "select": "received_at,observed_at,payload",
+            "order": "received_at.desc",
+            "limit": "1",
+        },
+        timeout=8,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return rows[0] if rows else None
+
+
+def _clear_dashboard_sensor_values(device, label="ไม่มีข้อมูล"):
+    """Never expose cached sensor readings when telemetry is not current."""
+    sensors = device.get("sensors") or {}
+    for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+        sensor = sensors.get(sensor_key)
+        if isinstance(sensor, dict):
+            sensor["value"] = label
+            sensor["ok"] = None
+
+
+def _apply_dashboard_telemetry(device, row):
+    """Overlay one database snapshot onto a response copy; never mutate process-global state."""
+    if not row:
+        device["telemetry_status"] = "no_data"
+        device["telemetry_received_at"] = None
+        device["telemetry_age_seconds"] = None
+        device["telemetry_stale"] = True
+        device["is_online"] = False
+        device["status_summary"] = "offline"
+        _clear_dashboard_sensor_values(device, "ยังไม่มีข้อมูล")
+        return
+    payload = row.get("payload") or {}
+    if not isinstance(payload, dict):
+        payload = {}
+    for key, value in payload.items():
+        normalized_key = FIELD_MAP.get(str(key).lower().strip(), str(key).lower().strip())
+        if normalized_key in device and normalized_key not in ("sensors", "fault_list"):
+            device[normalized_key] = value
+    for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+        if sensor_key not in payload:
+            device["sensors"][sensor_key]["value"] = "รอข้อมูล"
+            device["sensors"][sensor_key]["ok"] = None
+            continue
+        value = payload[sensor_key]
+        if isinstance(value, bool) or isinstance(value, (int, float)):
+            device["sensors"][sensor_key]["value"] = value
+        elif value is None or value == "":
+            device["sensors"][sensor_key]["value"] = "รอข้อมูล"
+        else:
+            # Keep firmware-formatted values (for example, "28.9 °C") intact.
+            try:
+                device["sensors"][sensor_key]["value"] = float(str(value).strip())
+            except (TypeError, ValueError):
+                device["sensors"][sensor_key]["value"] = value
+
+    received_at = row.get("received_at")
+    device["telemetry_received_at"] = received_at
+    try:
+        received_dt = datetime.fromisoformat(str(received_at).replace("Z", "+00:00"))
+        if received_dt.tzinfo is None:
+            received_dt = received_dt.astimezone()
+        age = max(0.0, (datetime.now().astimezone() - received_dt.astimezone()).total_seconds())
+        device["telemetry_age_seconds"] = round(age, 1)
+        device["telemetry_stale"] = age >= CONFIG["STANDARD"]["OFFLINE_SEC"]
+        device["telemetry_status"] = "stale" if device["telemetry_stale"] else "live"
+        device["last_seen"] = received_dt
+        device["last_updated"] = received_dt.astimezone().strftime("%H:%M:%S")
+        device["is_online"] = not device["telemetry_stale"]
+        if device["telemetry_stale"]:
+            device["status_summary"] = "offline"
+            # The last database row is historical once it exceeds OFFLINE_SEC.
+            # Do not display its numeric sensor values as if they were current.
+            _clear_dashboard_sensor_values(device, "ข้อมูลหมดอายุ")
+    except (TypeError, ValueError):
+        device["telemetry_age_seconds"] = None
+        device["telemetry_stale"] = True
+        device["telemetry_status"] = "unavailable"
+        device["is_online"] = False
+        _clear_dashboard_sensor_values(device, "ไม่สามารถยืนยันข้อมูล")
+
+
 def device_api_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -1218,9 +1313,48 @@ def receive():
 @app.route("/api/devices")
 def get_devices():
     my_cust = session.get("cust_id", "")
-    if my_cust == "ALL":
-        return jsonify(devices)
-    return jsonify([d for d in devices if d["customer_id"] == my_cust])
+    visible_devices = devices if my_cust == "ALL" else [
+        d for d in devices if d["customer_id"] == my_cust
+    ]
+    response_devices = []
+    for source_device in visible_devices:
+        device = copy.deepcopy(source_device)
+        if _db_enabled():
+            try:
+                latest = _latest_safe_elec_telemetry(device["device_id"])
+                _apply_dashboard_telemetry(device, latest)
+            except requests.RequestException as exc:
+                # Do not silently present worker-local values as current telemetry.
+                device["telemetry_status"] = "unavailable"
+                device["telemetry_received_at"] = None
+                device["telemetry_age_seconds"] = None
+                device["telemetry_stale"] = True
+                device["is_online"] = False
+                device["status_summary"] = "offline"
+                _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
+                device["telemetry_error"] = type(exc).__name__
+            except (TypeError, ValueError, KeyError) as exc:
+                device["telemetry_status"] = "unavailable"
+                device["telemetry_received_at"] = None
+                device["telemetry_age_seconds"] = None
+                device["telemetry_stale"] = True
+                device["is_online"] = False
+                device["status_summary"] = "offline"
+                _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
+                device["telemetry_error"] = type(exc).__name__
+        else:
+            device["telemetry_status"] = "unverified"
+            device["telemetry_received_at"] = None
+            device["telemetry_age_seconds"] = None
+            device["telemetry_stale"] = True
+            device["is_online"] = False
+            device["status_summary"] = "offline"
+            _clear_dashboard_sensor_values(device, "ยังไม่ได้เชื่อมฐานข้อมูล")
+        response_devices.append(device)
+    response = jsonify(response_devices)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    return response
 
 @app.route("/api/report-excel")
 def download_report():
@@ -1501,9 +1635,21 @@ let currentView = 'mini';
 const CONFIG_SITE_TYPES = """ + json.dumps(CONFIG["SITE_TYPES"], ensure_ascii=False) + """;
 
 async function load(){
-  const res = await fetch('/api/devices');
-  all = await res.json();
-  applyFilterAndRender();
+  try {
+    const res = await fetch('/api/devices', {cache: 'no-store'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    all = await res.json();
+    applyFilterAndRender();
+  } catch (err) {
+    document.getElementById('result-info').textContent = 'โหลดข้อมูลเซ็นเซอร์ไม่สำเร็จ — กำลังลองใหม่';
+  }
+}
+function telemetryLabel(d){
+  if(d.telemetry_status==='live') return '🟢 ข้อมูลล่าสุด ' + d.telemetry_age_seconds + ' วินาที';
+  if(d.telemetry_status==='stale') return '🔴 ข้อมูลค้าง ' + (d.telemetry_age_seconds ?? '-') + ' วินาที';
+  if(d.telemetry_status==='no_data') return '⚪ ยังไม่มีข้อมูลจากอุปกรณ์';
+  if(d.telemetry_status==='unavailable') return '⚠️ อ่านฐานข้อมูลไม่ได้';
+  return '⚪ ยังยืนยันเวลาข้อมูลไม่ได้';
 }
 function setView(view){
   currentView = view;
@@ -1540,9 +1686,8 @@ function applyFilterAndRender(){
   const kw = document.getElementById('q').value.trim().toLowerCase();
   let filtered = all.filter(d => matchDevice(d, kw));
   if (!kw) {
-    filtered = filtered.filter(d => d.is_online);
-    document.getElementById('result-info').innerHTML = 
-      `แสดง <b>${filtered.length}</b> ออนไลน์ จากทั้งหมด <b>${all.length}</b> รายการ`;
+    document.getElementById('result-info').innerHTML =
+      `แสดง <b>${filtered.length}</b> อุปกรณ์ · ออนไลน์ <b>${all.filter(d => d.is_online).length}</b> รายการ`;
   } else {
     document.getElementById('result-info').innerHTML = 
       `พบ <b>${filtered.length}</b> จากทั้งหมด <b>${all.length}</b> รายการ`;
@@ -1551,13 +1696,13 @@ function applyFilterAndRender(){
 }
 function render(list){
   if(list.length === 0){
-    document.getElementById('list').innerHTML = `<div class="no-result">ไม่พบอุปกรณ์ที่ออนไลน์ 😊<br>รอการเชื่อมต่อจากอุปกรณ์...</div>`;
+    document.getElementById('list').innerHTML = `<div class="no-result">ไม่พบอุปกรณ์ในรายการ</div>`;
     return;
   }
   document.getElementById('list').innerHTML = list.map(d=>`
     <div class="card ${d.status_summary}">
       <div class="name">${getIcon(d)} ${d.device_id} — ${d.site_name} ${getBadge(d)}</div>
-      <div class="meta">🏢 ${d.customer_id} | 📍 ${d.province} | ⏰ ${d.last_updated}</div>
+      <div class="meta">🏢 ${d.customer_id} | 📍 ${d.province} | ⏰ ${d.last_updated}<br>📡 ${telemetryLabel(d)}</div>
       ${!d.partner_online && d.role==='MASTER'?'<div class="fbox">⚠️ ไม่พบคู่ขนาน — ตรวจสอบตัวสำรอง</div>':''}
       ${d.backup_active?'<div class="fbox">⚡ ตัวหลักขาดการติดต่อ — สำรองกำลังทำงานแทน</div>':''}
       ${d.fault_list.length>0?`<div class="fbox"><b>⚠️ พบ ${d.fault_list.length} ปัญหา</b>${d.fault_list.map(f=>`<div class="row">${f}</div>`).join('')}</div>`:''}
