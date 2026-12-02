@@ -48,6 +48,20 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(scoped_devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
         patch_request.assert_not_called()
 
+    def test_registry_does_not_read_unmapped_devices_when_project_has_no_mappings(self):
+        scoped_devices = []
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_registry_last_sync", 0), \
+             patch.object(main, "devices", scoped_devices), \
+             patch("main.requests.get", return_value=FakeResponse([])) as get:
+            main.sync_safe_elec_device_registry()
+
+        self.assertEqual(get.call_count, 1)
+        self.assertIn("/safe_elec_iot_core_mappings", get.call_args.args[0])
+        self.assertEqual(get.call_args.kwargs["params"]["safe_elec_project_id"], "eq.safe-project-42")
+        self.assertEqual(scoped_devices, [])
+
     def test_device_credential_lookup_requires_active_safe_elec_project_and_device(self):
         response = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
         with patch.object(main, "_db_enabled", return_value=True), \
