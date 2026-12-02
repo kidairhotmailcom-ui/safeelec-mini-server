@@ -43,6 +43,34 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(scoped_devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
         patch_request.assert_not_called()
 
+    def test_device_credential_lookup_is_scoped_to_active_project(self):
+        response = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch("main.requests.get", return_value=response) as get:
+            record = main._safe_elec_device_record("SAFE-DEVICE")
+
+        self.assertEqual(record["device_id"], "SAFE-DEVICE")
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
+        self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
+
+    def test_telemetry_registry_update_is_scoped_to_active_project(self):
+        observed_at = main.datetime.now().astimezone()
+        patch_response = Mock()
+        patch_response.raise_for_status.return_value = None
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-DEVICE", "token_hash": "hash"}), \
+             patch("main.requests.post", return_value=FakeResponse([])), \
+             patch("main.requests.patch", return_value=patch_response) as patch_request:
+            result = main.persist_safe_elec_telemetry("SAFE-DEVICE", {"temp": 25}, observed_at)
+
+        self.assertTrue(result)
+        params = patch_request.call_args.kwargs["params"]
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
+        self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
+
     def test_registry_status_update_is_scoped_to_same_project_and_device(self):
         rows = [{
             "device_id": "SAFE-PROJECT-DEVICE",
