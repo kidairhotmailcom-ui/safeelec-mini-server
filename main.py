@@ -54,10 +54,11 @@ def _safe_elec_project_id():
         print(f"[SAFE_ELEC] project lookup failed: {type(exc).__name__}"); return None
 
 def _safe_elec_device_record(device_key):
-    if not _db_enabled() or not _safe_elec_project_id(): return None
+    project_id = _safe_elec_project_id() if _db_enabled() else None
+    if not project_id: return None
     try:
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",headers=_db_headers(),
-          params={"device_id":f"eq.{device_key}","is_active":"eq.true","select":"device_id,token_hash,is_active","limit":"1"},timeout=8)
+          params={"project_id":f"eq.{project_id}","device_id":f"eq.{device_key}","is_active":"eq.true","select":"device_id,token_hash,is_active","limit":"1"},timeout=8)
         res.raise_for_status(); rows=res.json(); return rows[0] if rows else None
     except Exception as exc:
         print(f"[SAFE_ELEC] credential lookup failed: {type(exc).__name__}"); return None
@@ -121,7 +122,7 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
                 "quality":{"transport":"https","auth":"device_token"}},timeout=8)
         res.raise_for_status()
         res=requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-          params={"device_id":f"eq.{device_key}"},
+          params={"project_id":f"eq.{project_id}","device_id":f"eq.{device_key}"},
           json={"is_online":True,"last_seen":timestamp,"last_payload":payload,"updated_at":timestamp},timeout=8)
         res.raise_for_status(); return True
     except Exception as exc:
