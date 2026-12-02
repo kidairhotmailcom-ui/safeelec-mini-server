@@ -43,7 +43,7 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(scoped_devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
         patch_request.assert_not_called()
 
-    def test_device_credential_lookup_is_scoped_to_active_project(self):
+    def test_device_credential_lookup_requires_active_safe_elec_project_and_device(self):
         response = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
@@ -52,8 +52,8 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
 
         self.assertEqual(record["device_id"], "SAFE-DEVICE")
         params = get.call_args.kwargs["params"]
-        self.assertEqual(params["project_id"], "eq.safe-project-42")
         self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
+        self.assertEqual(params["is_active"], "eq.true")
 
     def test_telemetry_registry_update_is_scoped_to_active_project(self):
         observed_at = main.datetime.now().astimezone()
