@@ -27,10 +27,11 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
             "last_seen": None,
             "last_payload": {},
         }]
+        scoped_devices = []
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
              patch.object(main, "_safe_elec_registry_last_sync", 0), \
-             patch.object(main, "devices", []), \
+             patch.object(main, "devices", scoped_devices), \
              patch("main.requests.get", return_value=FakeResponse(rows)) as get, \
              patch("main.requests.patch") as patch_request:
             main.sync_safe_elec_device_registry()
@@ -38,8 +39,8 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(get.call_count, 1)
         params = get.call_args.kwargs["params"]
         self.assertEqual(params["project_id"], "eq.safe-project-42")
-        self.assertEqual(len(main.devices), 1)
-        self.assertEqual(main.devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
+        self.assertEqual(len(scoped_devices), 1)
+        self.assertEqual(scoped_devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
         patch_request.assert_not_called()
 
     def test_registry_status_update_is_scoped_to_same_project_and_device(self):
