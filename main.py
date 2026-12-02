@@ -74,8 +74,17 @@ def sync_safe_elec_device_registry():
     project_id = _safe_elec_project_id()
     if not project_id: return
     try:
+        mapping_res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_iot_core_mappings",headers=_db_headers(),
+          params={"safe_elec_project_id":f"eq.{project_id}","mapping_status":"eq.active","select":"device_id"},timeout=8)
+        mapping_res.raise_for_status()
+        device_keys=[row.get("device_id") for row in mapping_res.json() if row.get("device_id")]
+        if not device_keys:
+            _safe_elec_registry_last_sync=time.time()
+            print("[SAFE_ELEC] registry synced: 0 mapped device(s)")
+            return
+        device_filter="in.("+",".join(device_keys)+")"
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers=_db_headers(),
-          params={"project_id":f"eq.{project_id}","select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
+          params={"device_id":device_filter,"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
         res.raise_for_status(); rows=res.json()
         for row in rows:
             key=row["device_id"]; dev=next((item for item in devices if item.get("device_id")==key),None)
@@ -102,7 +111,7 @@ def sync_safe_elec_device_registry():
             if bool(row.get("is_online")) != online_now:
                 try:
                     requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-                      params={"project_id":f"eq.{project_id}","device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=5).raise_for_status()
+                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=5).raise_for_status()
                 except Exception as exc:
                     print(f"[SAFE_ELEC] online-state persistence failed: {type(exc).__name__}")
         _safe_elec_registry_last_sync=time.time()
@@ -121,7 +130,7 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
                 "quality":{"transport":"https","auth":"device_token"}},timeout=8)
         res.raise_for_status()
         res=requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-          params={"project_id":f"eq.{project_id}","device_id":f"eq.{device_key}"},
+          params={"device_id":f"eq.{device_key}"},
           json={"is_online":True,"last_seen":timestamp,"last_payload":payload,"updated_at":timestamp},timeout=8)
         res.raise_for_status(); return True
     except Exception as exc:
