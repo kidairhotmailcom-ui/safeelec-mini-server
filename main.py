@@ -168,7 +168,7 @@ def device_api_required(fn):
 
     return wrapper
 
-_IS_RENDER = bool(os.environ.get("RENDER_SERVICE_ID") or os.environ.get("RENDER"))
+_IS_RENDER = bool(os.environ.get("RENDER_SERVICE_ID")) or os.environ.get("RENDER", "").lower() == "true"
 _SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 if _IS_RENDER and not _SECRET_KEY:
     raise RuntimeError("SECRET_KEY must be configured in the Render environment")
@@ -180,10 +180,10 @@ if _ALLOWED_CORS_ORIGINS:
     CORS(app, origins=_ALLOWED_CORS_ORIGINS, supports_credentials=True)
 
 USER_DB = {
-    "admin": {"password": "123456", "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
-    "cust0891": {"password": "123456", "name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
-    "cust0002": {"password": "123456", "name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
-    "cust0004": {"password": "123456", "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
+    "admin": {"name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
+    "cust0891": {"name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
+    "cust0002": {"name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
+    "cust0004": {"name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
 }
 
 # Production requires PBKDF2 password hashes supplied through Render environment.
@@ -205,8 +205,9 @@ def verify_user_password(username, password):
             return False
     if _IS_RENDER:
         return False
+    legacy_password = os.environ.get("LOCAL_TEST_PASSWORD", "")
     account = USER_DB.get(username)
-    return bool(account and hmac.compare_digest(account["password"], password))
+    return bool(not _IS_RENDER and legacy_password and account and hmac.compare_digest(legacy_password, password))
 
 CONFIG = {
     "SYSTEM_NAME": "SAFE-ELEC Smart Energy System",
@@ -1274,6 +1275,7 @@ def download_report():
 @app.route("/login")
 def login():
     err = request.args.get("err", "")
+    session.setdefault("login_csrf_token", secrets.token_urlsafe(32))
     return render_template_string("""
 <!DOCTYPE html>
 <html>
@@ -1429,7 +1431,8 @@ button:active { transform: scale(0.97); }
         </div>
 
         <form method="post" action="/do_login">
-            <input type="text" name="username" placeholder="ชื่อผู้ใช้" required>
+            <input type="hidden" name="csrf_token" value="{{ login_csrf_token }}">
+            <input type="text" name="username" placeholder="ชื่อผู้ใช้" required
             <input type="password" name="password" placeholder="รหัสผ่าน" required>
             <button type="submit">เข้าสู่ระบบ</button>
             {% if err %}<div class="err">{{err}}</div>{% endif %}
@@ -1437,9 +1440,13 @@ button:active { transform: scale(0.97); }
     </div>
 </body>
 </html>
-""", err=err)
+""", err=err, login_csrf_token=session["login_csrf_token"])
 @app.route("/do_login", methods=["POST"])
 def do_login():
+    expected_csrf = session.get("login_csrf_token", "")
+    supplied_csrf = request.form.get("csrf_token", "")
+    if not expected_csrf or not supplied_csrf or not hmac.compare_digest(expected_csrf, supplied_csrf):
+        return redirect("/login?err=คำขอไม่ถูกต้อง")
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
     if username in USER_DB and verify_user_password(username, password):
@@ -1735,8 +1742,8 @@ def get_device_command():
     })  
 @app.route("/admin/test-email")
 def test_email():
-    if "username" not in session:
-        return "⚠️ ต้องเข้าสู่ระบบก่อนนะครับ"
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
     
     report = generate_excel_report()
     success = send_email_alert(
