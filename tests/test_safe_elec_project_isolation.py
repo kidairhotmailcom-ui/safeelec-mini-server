@@ -60,23 +60,23 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
         self.assertEqual(params["is_active"], "eq.true")
 
-    def test_telemetry_registry_update_is_scoped_to_active_project(self):
+    def test_telemetry_row_uses_active_project_and_device_registry_update_is_device_scoped(self):
         observed_at = main.datetime.now().astimezone()
         patch_response = Mock()
         patch_response.raise_for_status.return_value = None
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
              patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-DEVICE", "token_hash": "hash"}), \
-             patch("main.requests.post", return_value=FakeResponse([])), \
+             patch("main.requests.post", return_value=FakeResponse([])) as post_request, \
              patch("main.requests.patch", return_value=patch_response) as patch_request:
             result = main.persist_safe_elec_telemetry("SAFE-DEVICE", {"temp": 25}, observed_at)
 
         self.assertTrue(result)
         params = patch_request.call_args.kwargs["params"]
         self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
-        telemetry_insert = patch("unused") if False else None
+        self.assertEqual(post_request.call_args.kwargs["json"]["project_id"], "safe-project-42")
 
-    def test_registry_status_update_is_scoped_to_same_project_and_device(self):
+    def test_registry_status_update_is_scoped_to_mapped_device(self):
         rows = [{
             "device_id": "SAFE-PROJECT-DEVICE",
             "customer_id": "CUSTOMER-1",
