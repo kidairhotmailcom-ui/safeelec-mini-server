@@ -160,6 +160,16 @@ def _latest_safe_elec_telemetry(device_key):
     return rows[0] if rows else None
 
 
+def _clear_dashboard_sensor_values(device, label="ไม่มีข้อมูล"):
+    """Never expose cached sensor readings when telemetry is not current."""
+    sensors = device.get("sensors") or {}
+    for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+        sensor = sensors.get(sensor_key)
+        if isinstance(sensor, dict):
+            sensor["value"] = label
+            sensor["ok"] = None
+
+
 def _apply_dashboard_telemetry(device, row):
     """Overlay one database snapshot onto a response copy; never mutate process-global state."""
     if not row:
@@ -169,9 +179,7 @@ def _apply_dashboard_telemetry(device, row):
         device["telemetry_stale"] = True
         device["is_online"] = False
         device["status_summary"] = "offline"
-        for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
-            device["sensors"][sensor_key]["value"] = "รอข้อมูล"
-            device["sensors"][sensor_key]["ok"] = None
+        _clear_dashboard_sensor_values(device, "ยังไม่มีข้อมูล")
         return
     payload = row.get("payload") or {}
     if not isinstance(payload, dict):
@@ -212,11 +220,15 @@ def _apply_dashboard_telemetry(device, row):
         device["is_online"] = not device["telemetry_stale"]
         if device["telemetry_stale"]:
             device["status_summary"] = "offline"
+            # The last database row is historical once it exceeds OFFLINE_SEC.
+            # Do not display its numeric sensor values as if they were current.
+            _clear_dashboard_sensor_values(device, "ข้อมูลหมดอายุ")
     except (TypeError, ValueError):
         device["telemetry_age_seconds"] = None
         device["telemetry_stale"] = True
         device["telemetry_status"] = "unavailable"
         device["is_online"] = False
+        _clear_dashboard_sensor_values(device, "ไม่สามารถยืนยันข้อมูล")
 
 
 def device_api_required(fn):
@@ -1319,6 +1331,7 @@ def get_devices():
                 device["telemetry_stale"] = True
                 device["is_online"] = False
                 device["status_summary"] = "offline"
+                _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
                 device["telemetry_error"] = type(exc).__name__
             except (TypeError, ValueError, KeyError) as exc:
                 device["telemetry_status"] = "unavailable"
@@ -1327,6 +1340,7 @@ def get_devices():
                 device["telemetry_stale"] = True
                 device["is_online"] = False
                 device["status_summary"] = "offline"
+                _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
                 device["telemetry_error"] = type(exc).__name__
         else:
             device["telemetry_status"] = "unverified"
@@ -1335,6 +1349,7 @@ def get_devices():
             device["telemetry_stale"] = True
             device["is_online"] = False
             device["status_summary"] = "offline"
+            _clear_dashboard_sensor_values(device, "ยังไม่ได้เชื่อมฐานข้อมูล")
         response_devices.append(device)
     response = jsonify(response_devices)
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
