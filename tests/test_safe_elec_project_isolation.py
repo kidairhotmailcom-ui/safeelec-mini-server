@@ -1,0 +1,73 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import main
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class SafeElecProjectIsolationTests(unittest.TestCase):
+    def test_registry_read_is_scoped_to_active_safe_elec_project(self):
+        rows = [{
+            "device_id": "SAFE-PROJECT-DEVICE",
+            "customer_id": "CUSTOMER-1",
+            "site_name": "Project device",
+            "province": "Udon Thani",
+            "site_type": "main",
+            "is_online": False,
+            "last_seen": None,
+            "last_payload": {},
+        }]
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_registry_last_sync", 0), \
+             patch.object(main, "devices", []), \
+             patch("main.requests.get", return_value=FakeResponse(rows)) as get, \
+             patch("main.requests.patch") as patch_request:
+            main.sync_safe_elec_device_registry()
+
+        self.assertEqual(get.call_count, 1)
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
+        self.assertEqual(len(main.devices), 1)
+        self.assertEqual(main.devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
+        patch_request.assert_not_called()
+
+    def test_registry_status_update_is_scoped_to_same_project_and_device(self):
+        rows = [{
+            "device_id": "SAFE-PROJECT-DEVICE",
+            "customer_id": "CUSTOMER-1",
+            "site_name": "Project device",
+            "province": "Udon Thani",
+            "site_type": "main",
+            "is_online": True,
+            "last_seen": "2000-01-01T00:00:00Z",
+            "last_payload": {},
+        }]
+        patch_response = Mock()
+        patch_response.raise_for_status.return_value = None
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_registry_last_sync", 0), \
+             patch.object(main, "devices", []), \
+             patch("main.requests.get", return_value=FakeResponse(rows)), \
+             patch("main.requests.patch", return_value=patch_response) as patch_request:
+            main.sync_safe_elec_device_registry()
+
+        self.assertEqual(patch_request.call_count, 1)
+        params = patch_request.call_args.kwargs["params"]
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
+        self.assertEqual(params["device_id"], "eq.SAFE-PROJECT-DEVICE")
+
+
+if __name__ == "__main__":
+    unittest.main()
