@@ -140,10 +140,14 @@ def _latest_safe_elec_telemetry(device_key):
     """Read the authoritative latest received telemetry, independent of web worker memory."""
     if not _db_enabled():
         return None
+    project_id = _safe_elec_project_id()
+    if not project_id:
+        raise requests.RequestException("SAFE_ELEC_PROJECT_UNAVAILABLE")
     response = requests.get(
         f"{SUPABASE_URL}/rest/v1/safe_elec_telemetry",
         headers=_db_headers(),
         params={
+            "project_id": f"eq.{project_id}",
             "device_id": f"eq.{device_key}",
             "select": "received_at,observed_at,payload",
             "order": "received_at.desc",
@@ -163,6 +167,11 @@ def _apply_dashboard_telemetry(device, row):
         device["telemetry_received_at"] = None
         device["telemetry_age_seconds"] = None
         device["telemetry_stale"] = True
+        device["is_online"] = False
+        device["status_summary"] = "offline"
+        for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+            device["sensors"][sensor_key]["value"] = "รอข้อมูล"
+            device["sensors"][sensor_key]["ok"] = None
         return
     payload = row.get("payload") or {}
     if not isinstance(payload, dict):
@@ -173,6 +182,8 @@ def _apply_dashboard_telemetry(device, row):
             device[normalized_key] = value
     for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
         if sensor_key not in payload:
+            device["sensors"][sensor_key]["value"] = "รอข้อมูล"
+            device["sensors"][sensor_key]["ok"] = None
             continue
         value = payload[sensor_key]
         if isinstance(value, bool) or isinstance(value, (int, float)):
@@ -1306,6 +1317,8 @@ def get_devices():
                 device["telemetry_received_at"] = None
                 device["telemetry_age_seconds"] = None
                 device["telemetry_stale"] = True
+                device["is_online"] = False
+                device["status_summary"] = "offline"
                 device["telemetry_error"] = type(exc).__name__
             except (TypeError, ValueError, KeyError) as exc:
                 device["telemetry_status"] = "unavailable"
@@ -1318,6 +1331,8 @@ def get_devices():
             device["telemetry_received_at"] = None
             device["telemetry_age_seconds"] = None
             device["telemetry_stale"] = True
+            device["is_online"] = False
+            device["status_summary"] = "offline"
         response_devices.append(device)
     response = jsonify(response_devices)
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -1654,9 +1669,8 @@ function applyFilterAndRender(){
   const kw = document.getElementById('q').value.trim().toLowerCase();
   let filtered = all.filter(d => matchDevice(d, kw));
   if (!kw) {
-    filtered = filtered.filter(d => d.is_online);
-    document.getElementById('result-info').innerHTML = 
-      `แสดง <b>${filtered.length}</b> ออนไลน์ จากทั้งหมด <b>${all.length}</b> รายการ`;
+    document.getElementById('result-info').innerHTML =
+      `แสดง <b>${filtered.length}</b> อุปกรณ์ · ออนไลน์ <b>${all.filter(d => d.is_online).length}</b> รายการ`;
   } else {
     document.getElementById('result-info').innerHTML = 
       `พบ <b>${filtered.length}</b> จากทั้งหมด <b>${all.length}</b> รายการ`;
@@ -1665,7 +1679,7 @@ function applyFilterAndRender(){
 }
 function render(list){
   if(list.length === 0){
-    document.getElementById('list').innerHTML = `<div class="no-result">ไม่พบอุปกรณ์ที่ออนไลน์ 😊<br>รอการเชื่อมต่อจากอุปกรณ์...</div>`;
+    document.getElementById('list').innerHTML = `<div class="no-result">ไม่พบอุปกรณ์ในรายการ</div>`;
     return;
   }
   document.getElementById('list').innerHTML = list.map(d=>`
