@@ -320,7 +320,7 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         with client.session_transaction() as sess:
             sess["username"] = "admin"
             sess["cust_id"] = "ALL"
-        with patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-001"}), \
+        with patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-001", "installation_status": "installed"}), \
              patch.dict(main.relay_state, {"SAFE-001": {"z1": True}}, clear=False):
             response = client.post(
                 "/api/command/set",
@@ -396,12 +396,14 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
              patch("main.requests.get", side_effect=[
-                 FakeResponse([{"device_id": "SAFE-DEVICE", "project_id": "safe-project-42"}]),
+                 FakeResponse([{"device_id": "SAFE-DEVICE", "project_id": "safe-project-42", "installation_status": "installed"}]),
                  response,
              ]) as get:
             record = main._safe_elec_device_record("SAFE-DEVICE")
 
         self.assertEqual(record["device_id"], "SAFE-DEVICE")
+        self.assertEqual(record["installation_status"], "installed")
+        self.assertEqual(record["token_hash"], "hash")
         registry_params = get.call_args_list[0].kwargs["params"]
         self.assertEqual(registry_params["project_id"], "eq.safe-project-42")
         credential_params = get.call_args_list[1].kwargs["params"]
