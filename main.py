@@ -894,8 +894,13 @@ def check_login():
     if request.path == "/api/device/command" and request.method == "GET":
         return
 
-    # JARVIS has its own token-protected read-only integration endpoint.
-    if request.path in ("/api/jarvis/v1/health", "/api/jarvis/v1/auto-iot/health") and request.method == "GET":
+    # JARVIS read-only integration endpoints authenticate with jarvis_api_required,
+    # not the browser's Flask session. Keep this allowlist limited to those routes.
+    if request.path in (
+        "/api/jarvis/v1/health",
+        "/api/jarvis/v1/auto-iot/health",
+        "/api/jarvis/v1/devices",
+    ) and request.method == "GET":
         return
 
     # Device-token protected OTA bridge routes; authentication is enforced by device_api_required.
