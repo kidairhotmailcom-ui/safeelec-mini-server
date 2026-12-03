@@ -306,6 +306,7 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         client = main.app.test_client()
         with client.session_transaction() as sess:
             sess["username"] = "admin"
+            sess["cust_id"] = "ALL"
         with patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-001"}), \
              patch.dict(main.relay_state, {"SAFE-001": {"z1": True}}, clear=False):
             response = client.post(
@@ -314,6 +315,24 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.get_json()["z1"])
+
+
+    def test_customer_session_cannot_issue_global_relay_commands(self):
+        client = main.app.test_client()
+        with client.session_transaction() as sess:
+            sess["username"] = "cust0891"
+            sess["cust_id"] = "CUST-0891"
+        with patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-001"}):
+            response = client.post(
+                "/api/command/set",
+                json={"device_id": "SAFE-001", "zone": "z1", "state": False},
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "ADMIN_REQUIRED")
+
+    def test_fleet_api_requires_a_user_session(self):
+        response = main.app.test_client().get("/api/devices")
+        self.assertEqual(response.status_code, 401)
 
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
