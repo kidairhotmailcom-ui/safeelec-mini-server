@@ -301,6 +301,8 @@ def _clear_dashboard_measurements(device):
         device[field] = None
     for field in ("power_status", "ip_address", "firmware_version", "connection_type"):
         device[field] = None
+    device["fault_list"] = []
+    device["alert_level"] = "normal"
     _clear_dashboard_sensor_values(device, "ไม่มีข้อมูลปัจจุบัน")
 
 
@@ -373,13 +375,13 @@ def _apply_dashboard_telemetry(device, row):
             device["status_summary"] = "offline"
             # The last database row is historical once it exceeds OFFLINE_SEC.
             # Do not display its numeric sensor values as if they were current.
-            _clear_dashboard_sensor_values(device, "ข้อมูลหมดอายุ")
+            _clear_dashboard_measurements(device)
     except (TypeError, ValueError):
         device["telemetry_age_seconds"] = None
         device["telemetry_stale"] = True
         device["telemetry_status"] = "unavailable"
         device["is_online"] = False
-        _clear_dashboard_sensor_values(device, "ไม่สามารถยืนยันข้อมูล")
+        _clear_dashboard_measurements(device)
 
 
 def device_api_required(fn):
