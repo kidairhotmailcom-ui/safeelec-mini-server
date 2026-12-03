@@ -470,6 +470,21 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.get_json()["error"], "LOGIN_RATE_LIMITED")
 
+
+    def test_session_secret_requires_at_least_32_characters(self):
+        self.assertEqual(main._safe_elec_configured_secret("x" * 31), "")
+        self.assertEqual(main._safe_elec_configured_secret("x" * 32), "x" * 32)
+
+    def test_cors_origin_requires_exact_http_origin_without_wildcards(self):
+        self.assertTrue(main._safe_elec_valid_origin("https://console.example.com"))
+        self.assertTrue(main._safe_elec_valid_origin("http://localhost:3000"))
+        for value in (
+            "null", "*", "https://*.example.com", "http://public.example.com",
+            "https://example.com/path", "https://user:pass@example.com",
+            "javascript:alert(1)", "https://example.com?x=1",
+        ):
+            self.assertFalse(main._safe_elec_valid_origin(value), value)
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
