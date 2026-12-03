@@ -1567,6 +1567,8 @@ def home():
 @device_api_required
 def get_device_config():
     dev_id = request.args.get("device_id", "").strip()
+    if not _safe_elec_device_record(dev_id):
+        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
     d = next((dev for dev in devices if dev["device_id"] == dev_id), None)
     if not d:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
@@ -1581,7 +1583,9 @@ def get_device_config():
 @app.route("/api/data", methods=["GET"])
 @device_api_required
 def get_data():
-    dev_id = request.args.get("device_id", "SAFE-001")
+    dev_id = request.args.get("device_id", "").strip()
+    if not _safe_elec_device_record(dev_id):
+        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
     for d in devices:
         if d["device_id"] == dev_id:
             return jsonify({
@@ -2125,11 +2129,17 @@ def set_command():
     if auth_error:
         return auth_error
     data = request.get_json(force=True)
-    dev_id = data.get("device_id", "SAFE-001")
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_COMMAND"}), 400
+    dev_id = data.get("device_id")
     zone = data.get("zone")
-    state = data.get("state", True)
+    state = data.get("state")
+    if not isinstance(dev_id, str) or not _safe_elec_device_record(dev_id):
+        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
+    if zone not in ("z1", "z2", "z3", "z4", "z5", "z6") or not isinstance(state, bool):
+        return jsonify({"ok": False, "error": "INVALID_COMMAND"}), 400
     if dev_id in relay_state and zone in relay_state[dev_id]:
-        relay_state[dev_id][zone] = bool(state)
+        relay_state[dev_id][zone] = state
         return jsonify({"ok": True, zone: state})
     return jsonify({"ok": False, "error": "ไม่พบอุปกรณ์หรือโซน"}), 404
 
@@ -2139,7 +2149,7 @@ def set_command():
 def get_command():
     import hashlib, json
     dev_id = request.args.get("device_id", "").strip()
-    known_device = any(d["device_id"] == dev_id for d in devices)
+    known_device = bool(dev_id and _safe_elec_device_record(dev_id))
     if not known_device:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
     s = relay_state.get(dev_id)
