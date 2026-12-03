@@ -57,6 +57,11 @@ def _safe_elec_project_id():
         _safe_elec_project_cache.update({"id":None,"checked_at":time.time()})
         print(f"[SAFE_ELEC] project lookup failed: {type(exc).__name__}"); return None
 
+def _safe_elec_valid_device_id(device_id):
+    return (isinstance(device_id, str) and 1 <= len(device_id) <= 128
+            and all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in device_id))
+
+
 def _safe_elec_device_record(device_key):
     project_id = _safe_elec_project_id()
     if not _db_enabled() or not project_id or not device_key:
@@ -363,7 +368,7 @@ def device_api_required(fn):
         )
 
         token = request.headers.get("X-Device-Token", "")
-        if not isinstance(device_id, str) or not device_id.strip() or not token:
+        if not _safe_elec_valid_device_id(device_id.strip() if isinstance(device_id, str) else None) or not token:
             return jsonify({"ok": False, "error": "UNKNOWN_DEVICE"}), 401
         device_id = device_id.strip()
         expected = DEVICE_TOKENS.get(device_id)
@@ -1666,7 +1671,11 @@ def update_device_name(device_id):
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_NAME_REQUEST"}), 400
     device_id = str(device_id).strip()[:128]
+    if not _safe_elec_valid_device_id(device_id):
+        return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     device_name = str(data.get("device_name", "")).strip()[:120]
+    if any(ord(ch) < 32 for ch in device_name):
+        return jsonify({"ok": False, "error": "INVALID_DEVICE_NAME"}), 400
     if not device_name:
         return jsonify({"ok": False, "error": "DEVICE_NAME_REQUIRED"}), 400
     if not _db_enabled():
@@ -1692,6 +1701,8 @@ def update_device_name(device_id):
 
 @app.route("/api/devices")
 def get_devices():
+    if not session.get("username"):
+        return jsonify({"ok": False, "error": "OWNER_AUTHENTICATION_REQUIRED"}), 401
     my_cust = session.get("cust_id", "")
     visible_devices = devices if my_cust == "ALL" else [
         d for d in devices if d["customer_id"] == my_cust
@@ -1738,8 +1749,10 @@ def get_devices():
 
 @app.route("/api/report-excel")
 def download_report():
-    if "username" not in session:
+    if not session.get("username"):
         return redirect("/login")
+    if session.get("cust_id") != "ALL":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
     report = generate_excel_report()
     output = io.BytesIO(report["data"])
     output.seek(0)
