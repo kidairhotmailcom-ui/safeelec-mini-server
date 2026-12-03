@@ -225,6 +225,19 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(response.get_json()["error"], "DEVICE_NOT_AUTHORIZED_IN_REGISTRY")
 
 
+
+    def test_device_command_rejects_registered_but_uninstalled_device(self):
+        with patch.dict(main.DEVICE_TOKENS, {"SAFE-WAITING": "device-secret"}), \
+             patch.object(main, "_safe_elec_device_record", return_value={
+                 "device_id": "SAFE-WAITING", "installation_status": "awaiting_installation"
+             }):
+            response = main.app.test_client().get(
+                "/api/device/command?device_id=SAFE-WAITING",
+                headers={"X-Device-Token": "device-secret"},
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "DEVICE_NOT_INSTALLED")
+
     def test_malformed_json_body_does_not_crash_device_authentication(self):
         response = main.app.test_client().post("/api/data", json=["not", "an", "object"])
         self.assertEqual(response.status_code, 401)
