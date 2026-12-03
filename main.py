@@ -430,17 +430,22 @@ app.config.update(
 )
 _safe_elec_allowed_origins = [
     origin.strip().rstrip("/") for origin in os.environ.get("SAFE_ELEC_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip() and "*" not in origin and not origin.strip().startswith("^")
+    if origin.strip() and origin.strip().lower() != "null" and "*" not in origin and not origin.strip().startswith("^")
 ]
 CORS(app, origins=_safe_elec_allowed_origins, supports_credentials=True)
+
+def _safe_elec_configured_password(variable_name):
+    password = os.environ.get(variable_name, "")
+    return password if isinstance(password, str) and len(password) >= 12 else ""
+
 
 # Credentials are supplied only through Render environment variables.
 # Empty/missing values disable that account; no shared default password exists.
 USER_DB = {
-    "admin": {"password": os.environ.get("SAFE_ELEC_ADMIN_PASSWORD", ""), "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
-    "cust0891": {"password": os.environ.get("SAFE_ELEC_CUST0891_PASSWORD", ""), "name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
-    "cust0002": {"password": os.environ.get("SAFE_ELEC_CUST0002_PASSWORD", ""), "name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
-    "cust0004": {"password": os.environ.get("SAFE_ELEC_CUST0004_PASSWORD", ""), "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
+    "admin": {"password": _safe_elec_configured_password("SAFE_ELEC_ADMIN_PASSWORD"), "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
+    "cust0891": {"password": _safe_elec_configured_password("SAFE_ELEC_CUST0891_PASSWORD"), "name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
+    "cust0002": {"password": _safe_elec_configured_password("SAFE_ELEC_CUST0002_PASSWORD"), "name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
+    "cust0004": {"password": _safe_elec_configured_password("SAFE_ELEC_CUST0004_PASSWORD"), "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
 }
 
 # Per-process login throttling; never trust forwarded IP headers from clients.
