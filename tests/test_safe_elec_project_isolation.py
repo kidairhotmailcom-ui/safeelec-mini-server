@@ -129,13 +129,18 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         response = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
-             patch("main.requests.get", return_value=response) as get:
+             patch("main.requests.get", side_effect=[
+                 FakeResponse([{"device_id": "SAFE-DEVICE", "project_id": "safe-project-42"}]),
+                 response,
+             ]) as get:
             record = main._safe_elec_device_record("SAFE-DEVICE")
 
         self.assertEqual(record["device_id"], "SAFE-DEVICE")
-        params = get.call_args.kwargs["params"]
-        self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
-        self.assertEqual(params["is_active"], "eq.true")
+        registry_params = get.call_args_list[0].kwargs["params"]
+        self.assertEqual(registry_params["project_id"], "eq.safe-project-42")
+        credential_params = get.call_args_list[1].kwargs["params"]
+        self.assertEqual(credential_params["device_id"], "eq.SAFE-DEVICE")
+        self.assertEqual(credential_params["is_active"], "eq.true")
 
     def test_telemetry_row_uses_active_project_and_device_registry_update_is_device_scoped(self):
         observed_at = main.datetime.now().astimezone()
