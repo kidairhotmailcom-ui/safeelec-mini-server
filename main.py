@@ -780,7 +780,11 @@ def trigger_alert(dev):
         print(f"✅ ส่งแจ้งเตือนสำเร็จ: {dev['device_id']}")
 
 def generate_excel_report(report_devices=None):
-    report_devices = list(devices) if report_devices is None else list(report_devices)
+    source_devices = devices if report_devices is None else report_devices
+    report_devices = [copy.deepcopy(device) for device in source_devices]
+    for device in report_devices:
+        if not _safe_elec_registry_available or not device.get("is_online"):
+            _clear_dashboard_measurements(device)
     output = io.BytesIO()
     workbook = xlsxwriter.Workbook(output)
     
