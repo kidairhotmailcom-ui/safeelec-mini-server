@@ -362,6 +362,12 @@ def device_api_required(fn):
 
     return wrapper
 
+def _safe_elec_owner_session_required():
+    if not session.get("username"):
+        return jsonify({"ok": False, "error": "OWNER_AUTHENTICATION_REQUIRED"}), 401
+    return None
+
+
 app = Flask(__name__)
 # Never ship a predictable Flask signing key. Production must set a stable SECRET_KEY.
 app.secret_key = os.environ.get("SECRET_KEY", "").strip() or os.urandom(32)
@@ -1558,6 +1564,7 @@ def home():
     return redirect("/login")
 
 @app.route("/api/config", methods=["GET"])
+@device_api_required
 def get_device_config():
     dev_id = request.args.get("device_id", "").strip()
     d = next((dev for dev in devices if dev["device_id"] == dev_id), None)
@@ -1572,6 +1579,7 @@ def get_device_config():
     })
 
 @app.route("/api/data", methods=["GET"])
+@device_api_required
 def get_data():
     dev_id = request.args.get("device_id", "SAFE-001")
     for d in devices:
@@ -2113,6 +2121,9 @@ relay_state = {
 }
 @app.route("/api/command/set", methods=["POST"])
 def set_command():
+    auth_error = _safe_elec_owner_session_required()
+    if auth_error:
+        return auth_error
     data = request.get_json(force=True)
     dev_id = data.get("device_id", "SAFE-001")
     zone = data.get("zone")
@@ -2124,6 +2135,7 @@ def set_command():
 
 # --- API ส่งคำสั่งให้ ESP ---
 @app.route("/api/command", methods=["GET"])
+@device_api_required
 def get_command():
     import hashlib, json
     dev_id = request.args.get("device_id", "").strip()
@@ -2179,7 +2191,7 @@ def get_device_command():
 @app.route("/admin/test-email")
 def test_email():
     if "username" not in session:
-        return "⚠️ ต้องเข้าสู่ระบบก่อนนะครับ"
+        return jsonify({"ok": False, "error": "OWNER_AUTHENTICATION_REQUIRED"}), 401
     
     report = generate_excel_report()
     success = send_email_alert(
