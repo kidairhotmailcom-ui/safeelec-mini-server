@@ -36,6 +36,8 @@ SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 SAFE_ELEC_PROJECT_KEY = os.environ.get("SAFE_ELEC_PROJECT_KEY", "safe-elec-v4-2")
 _safe_elec_project_cache = {"id": None, "checked_at": 0}
 _safe_elec_registry_last_sync = 0
+_safe_elec_registry_available = False
+_safe_elec_registry_last_error = "NOT_SYNCED"
 
 def _db_headers():
     return {"apikey": SUPABASE_SERVICE_ROLE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}", "Content-Type": "application/json"}
@@ -114,11 +116,17 @@ def _safe_elec_fetch_registry_rows(project_id):
 
 def sync_safe_elec_device_registry():
     """Atomically reconcile in-memory devices with the complete native registry."""
-    global _safe_elec_registry_last_sync
-    if not _db_enabled() or time.time() - _safe_elec_registry_last_sync < 30:
+    global _safe_elec_registry_last_sync, _safe_elec_registry_available, _safe_elec_registry_last_error
+    if not _db_enabled():
+        _safe_elec_registry_available = False
+        _safe_elec_registry_last_error = "DATABASE_NOT_CONFIGURED"
+        return
+    if time.time() - _safe_elec_registry_last_sync < 30:
         return
     project_id = _safe_elec_project_id()
     if not project_id:
+        _safe_elec_registry_available = False
+        _safe_elec_registry_last_error = "PROJECT_UNAVAILABLE"
         print("[SAFE-ELEC] registry sync blocked: project unavailable")
         return
     try:
@@ -171,6 +179,8 @@ def sync_safe_elec_device_registry():
         # Publish only after every page succeeds; stale rows cannot linger.
         devices[:] = fresh_devices
         _safe_elec_registry_last_sync = time.time()
+        _safe_elec_registry_available = True
+        _safe_elec_registry_last_error = None
         for key, online in status_updates:
             try:
                 update = requests.patch(
@@ -184,6 +194,8 @@ def sync_safe_elec_device_registry():
                 print(f"[SAFE-ELEC] status persistence failed for {key}: {type(exc).__name__}")
         print(f"[SAFE-ELEC] native registry reconciled: {len(rows)} device(s)")
     except Exception as exc:
+        _safe_elec_registry_available = False
+        _safe_elec_registry_last_error = type(exc).__name__
         print(f"[SAFE-ELEC] registry sync failed: {type(exc).__name__}")
 
 def persist_safe_elec_telemetry(device_key, payload, observed_at):
@@ -251,6 +263,16 @@ def _clear_dashboard_sensor_values(device, label="ไม่มีข้อมู
 
 def _apply_dashboard_telemetry(device, row):
     """Overlay one database snapshot onto a response copy; never mutate process-global state."""
+    if device.get("installation_status") in ("retired", "awaiting_installation"):
+        status = device.get("installation_status")
+        device["telemetry_status"] = status
+        device["telemetry_received_at"] = None
+        device["telemetry_age_seconds"] = None
+        device["telemetry_stale"] = True
+        device["is_online"] = False
+        device["status_summary"] = status
+        _clear_dashboard_sensor_values(device, "อุปกรณ์ยังไม่พร้อมใช้งาน")
+        return
     if not row:
         device["telemetry_status"] = "no_data"
         device["telemetry_received_at"] = None
@@ -1044,6 +1066,11 @@ def update_online():
     sync_safe_elec_device_registry()
     now = datetime.now().astimezone()
     for device in devices:
+        if not _safe_elec_registry_available:
+            device["is_online"] = False
+            check_all(device)
+            device["status_summary"] = "unavailable"
+            continue
         installation = device.get("installation_status")
         last_seen = device.get("last_seen")
         parsed = None
@@ -1125,6 +1152,8 @@ def jarvis_integration_health():
         "server_time": datetime.now().astimezone().isoformat(),
         "safe_elec_db_configured": _db_enabled(),
         "safe_elec_project_connected": bool(project_id),
+        "device_registry_available": _safe_elec_registry_available,
+        "device_registry_error": _safe_elec_registry_last_error,
         "registered_devices_loaded": len(devices),
         "devices": device_rows,
     }), 200
@@ -1623,7 +1652,7 @@ def get_devices():
     response_devices = []
     for source_device in visible_devices:
         device = copy.deepcopy(source_device)
-        if _db_enabled():
+        if _db_enabled() and _safe_elec_registry_available:
             try:
                 latest = _latest_safe_elec_telemetry(device["device_id"])
                 _apply_dashboard_telemetry(device, latest)
@@ -1647,13 +1676,13 @@ def get_devices():
                 _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
                 device["telemetry_error"] = type(exc).__name__
         else:
-            device["telemetry_status"] = "unverified"
+            device["telemetry_status"] = "unavailable" if _db_enabled() else "unverified"
             device["telemetry_received_at"] = None
             device["telemetry_age_seconds"] = None
             device["telemetry_stale"] = True
             device["is_online"] = False
             device["status_summary"] = "offline"
-            _clear_dashboard_sensor_values(device, "ยังไม่ได้เชื่อมฐานข้อมูล")
+            _clear_dashboard_sensor_values(device, "อ่านทะเบียนอุปกรณ์ไม่ได้" if _db_enabled() else "ยังไม่ได้เชื่อมฐานข้อมูล")
         response_devices.append(device)
     response = jsonify(response_devices)
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
