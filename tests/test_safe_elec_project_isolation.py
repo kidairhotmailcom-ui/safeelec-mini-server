@@ -291,7 +291,8 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         client = main.app.test_client()
         with client.session_transaction() as sess:
             sess["username"] = "admin"
-        with patch.dict(main.relay_state, {"SAFE-001": {"z1": True}}, clear=False):
+        with patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-001"}), \
+             patch.dict(main.relay_state, {"SAFE-001": {"z1": True}}, clear=False):
             response = client.post(
                 "/api/command/set",
                 json={"device_id": "SAFE-001", "zone": "z1", "state": False},
