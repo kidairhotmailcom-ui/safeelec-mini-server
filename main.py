@@ -1042,6 +1042,7 @@ def _summarize_iot_core_device_pairs(device_rows):
         master_key = str(row.get("device_key") or "")
         peer_key = str(row.get("partner_device_key") or "")
         peer = by_key.get(peer_key) if peer_key else None
+        ambiguous_peer = False
 
         # Some existing registries store the relationship only on the BACKUP.
         # Accept that one-way declaration only when it identifies exactly one
@@ -1062,8 +1063,11 @@ def _summarize_iot_core_device_pairs(device_rows):
             elif len(candidates) > 1:
                 peer = None
                 peer_key = ""
+                ambiguous_peer = True
 
-        if not peer_key or not peer:
+        if ambiguous_peer:
+            status = "incomplete_or_mismatched"
+        elif not peer_key or not peer:
             status = "master_only" if not peer_key else "incomplete_or_mismatched"
         elif peer.get("role") != "BACKUP" or (
             str(peer.get("partner_device_key") or "") not in ("", master_key)
