@@ -128,6 +128,21 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(existing[0]["device_id"], "SAFE-0000")
         self.assertEqual(existing[-1]["device_id"], "SAFE-LAST")
 
+
+    def test_registry_pagination_uses_content_range_when_server_caps_page_size(self):
+        batches = [
+            ([{"device_id": f"SAFE-{i:04d}"} for i in range(500)], {"Content-Range": "0-499/1200"}),
+            ([{"device_id": f"SAFE-{i:04d}"} for i in range(500, 1000)], {"Content-Range": "500-999/1200"}),
+            ([{"device_id": f"SAFE-{i:04d}"} for i in range(1000, 1200)], {"Content-Range": "1000-1199/1200"}),
+        ]
+        responses = [FakeResponse(rows, headers) for rows, headers in batches]
+        with patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
+             patch("main.requests.get", side_effect=responses) as get:
+            rows = main._safe_elec_fetch_registry_rows("safe-project-42")
+        self.assertEqual(len(rows), 1200)
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual([c.kwargs["params"]["offset"] for c in get.call_args_list], ["0", "500", "1000"])
+
     def test_retired_and_awaiting_installation_never_become_online(self):
         recent = main.datetime.now().astimezone().isoformat()
         rows = [
