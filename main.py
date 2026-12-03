@@ -2582,7 +2582,7 @@ def jarvis_firmware_backup_claim():
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
+    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/claim",
@@ -2599,7 +2599,7 @@ def jarvis_firmware_backup_status():
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
+    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/status",
@@ -2614,7 +2614,7 @@ def jarvis_firmware_backup_status():
 @device_api_required
 def jarvis_firmware_backup_download(update_id):
     device_id = request.args.get("device_id", "").strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(update_id):
+    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(update_id):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     upstream, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/download/" +
