@@ -177,6 +177,37 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertFalse(waiting["is_online"])
         self.assertEqual(waiting["status_summary"], "awaiting_installation")
 
+
+    def test_ota_update_id_rejects_path_traversal_and_query_syntax(self):
+        self.assertTrue(main._safe_elec_valid_update_id("9f4b1d7a-1234_abcd"))
+        for value in ("../admin", "x/y", "a?b=c", "", None, "x" * 129):
+            self.assertFalse(main._safe_elec_valid_update_id(value))
+
+    def test_fleet_search_filter_cannot_inject_postgrest_operators(self):
+        with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \
+             patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
+             patch("main.requests.get", return_value=FakeResponse([], {"Content-Range": "0-0/0"})) as get:
+            response = main.app.test_client().get(
+                "/api/jarvis/v1/devices?q=abc%29%2Cor%28project_id.eq.other&status=offline",
+                headers={"X-Jarvis-Integration-Token": "test-integration-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        params = get.call_args.kwargs["params"]
+        self.assertNotIn("project_id.eq.other", params.get("and", ""))
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
+
+    def test_environment_token_cannot_read_command_for_unregistered_device(self):
+        with patch.dict(main.DEVICE_TOKENS, {"SAFE-UNKNOWN": "device-secret"}), \
+             patch.object(main, "_safe_elec_device_record", return_value=None):
+            response = main.app.test_client().get(
+                "/api/device/command?device_id=SAFE-UNKNOWN",
+                headers={"X-Device-Token": "device-secret"},
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "DEVICE_NOT_AUTHORIZED_IN_REGISTRY")
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
