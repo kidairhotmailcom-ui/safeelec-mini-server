@@ -1369,6 +1369,31 @@ def receive():
         "received_fields": len(normalized)
     }), 200
 
+@app.route("/api/devices/<device_id>/name", methods=["POST"])
+def update_device_name(device_id):
+    """Allow an authenticated SAFE-ELEC administrator to assign a human-readable device name."""
+    if "username" not in session:
+        return jsonify({"ok": False, "error": "AUTHENTICATION_REQUIRED"}), 401
+    if session.get("cust_id") != "ALL":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
+    data = request.get_json(silent=True) or {}
+    device_name = str(data.get("device_name", "")).strip()[:120]
+    if not device_name:
+        return jsonify({"ok": False, "error": "DEVICE_NAME_REQUIRED"}), 400
+    if not _db_enabled():
+        return jsonify({"ok": False, "error": "DEVICE_REGISTRY_UNAVAILABLE"}), 503
+    try:
+        check = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers=_db_headers(), params={"device_id": "eq." + device_id, "select": "device_id", "limit": "1"}, timeout=8)
+        check.raise_for_status()
+        if not check.json():
+            return jsonify({"ok": False, "error": "DEVICE_NOT_REGISTERED"}), 404
+        updated = requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers={**_db_headers(), "Prefer": "return=representation"}, params={"device_id": "eq." + device_id}, json={"device_name": device_name, "updated_at": datetime.now().astimezone().isoformat()}, timeout=8)
+        updated.raise_for_status()
+        return jsonify({"ok": True, "device_id": device_id, "device_name": device_name}), 200
+    except requests.RequestException as exc:
+        print(f"[SAFE_ELEC] device name update failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "DEVICE_NAME_UPDATE_FAILED"}), 503
+
 @app.route("/api/devices")
 def get_devices():
     my_cust = session.get("cust_id", "")
