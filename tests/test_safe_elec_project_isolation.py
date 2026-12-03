@@ -254,6 +254,20 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertIn("last_seen.gt.", params["and"])
         self.assertEqual(params["project_id"], "eq.safe-project-42")
 
+
+    def test_login_rejects_account_without_configured_password(self):
+        user = {"password": "", "name": "Admin", "customer_id": "ALL"}
+        with patch.dict(main.USER_DB, {"admin": user}):
+            response = main.app.test_client().post(
+                "/do_login", data={"username": "admin", "password": "123456"},
+                follow_redirects=False,
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.headers["Location"])
+
+    def test_default_session_signing_key_is_not_a_known_literal(self):
+        self.assertNotEqual(main.app.secret_key, "SAFE-ELEC-2026-SECRET-KEY-CHANGE-ME-PLEASE")
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
