@@ -146,6 +146,8 @@ alter table public.safe_elec_devices
   foreign key (project_id) references public.safe_elec_projects(id);
 create index if not exists safe_elec_devices_project_created_idx
   on public.safe_elec_devices (project_id, created_at, device_id);
+create index if not exists safe_elec_devices_project_status_seen_idx
+  on public.safe_elec_devices (project_id, installation_status, last_seen desc);
 create unique index if not exists safe_elec_devices_project_device_uidx
   on public.safe_elec_devices (project_id, device_id);
 
