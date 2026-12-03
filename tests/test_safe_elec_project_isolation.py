@@ -226,6 +226,21 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         for value in ("../admin", "x/y", "a?b=c", "", None, "x" * 129):
             self.assertFalse(main._safe_elec_valid_update_id(value))
 
+
+    def test_fleet_search_preserves_thai_combining_marks(self):
+        with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \
+             patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
+             patch("main.requests.get", return_value=FakeResponse([], {"Content-Range": "0-0/0"})) as get:
+            response = main.app.test_client().get(
+                "/api/jarvis/v1/devices",
+                query_string={"q": "ตู้ไฟฟ้า"},
+                headers={"X-Jarvis-Integration-Token": "test-integration-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("ตู้ไฟฟ้า", get.call_args.kwargs["params"]["and"])
+
     def test_fleet_search_filter_cannot_inject_postgrest_operators(self):
         with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \
              patch.object(main, "_db_enabled", return_value=True), \
