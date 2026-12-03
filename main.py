@@ -94,11 +94,12 @@ def _safe_elec_token_valid(device_key, token):
     return hmac.compare_digest(digest,record["token_hash"])
 
 def _safe_elec_fetch_registry_rows(project_id):
-    """Read all native registry pages; do not silently truncate large fleets."""
+    """Read all native registry pages; detect server-side row caps without truncating."""
     rows, offset, page_size = [], 0, 1000
     while True:
         response = requests.get(
-            f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers=_db_headers(),
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+            headers={**_db_headers(), "Prefer": "count=exact"},
             params={"project_id": f"eq.{project_id}",
                     "select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at",
                     "order": "created_at.asc,device_id.asc",
@@ -108,9 +109,23 @@ def _safe_elec_fetch_registry_rows(project_id):
         if not isinstance(batch, list):
             raise ValueError("SAFE_ELEC_REGISTRY_INVALID_RESPONSE")
         rows.extend(batch)
-        if len(batch) < page_size:
-            break
-        offset += len(batch)
+        total = None
+        content_range = response.headers.get("Content-Range", "") if hasattr(response, "headers") else ""
+        if "/" in content_range:
+            try:
+                total = int(content_range.rsplit("/", 1)[1])
+            except ValueError:
+                total = None
+        if total is not None:
+            if offset + len(batch) >= total:
+                break
+            if not batch:
+                raise RuntimeError("SAFE_ELEC_REGISTRY_PAGINATION_STALLED")
+            offset += len(batch)
+        else:
+            if len(batch) < page_size:
+                break
+            offset += len(batch)
     return rows
 
 
