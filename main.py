@@ -1031,6 +1031,40 @@ def _summarize_iot_core_device_pair(device_rows):
     }
 
 
+def _summarize_iot_core_device_pairs(device_rows):
+    """Summarize each explicit MASTER/BACKUP peer relationship independently."""
+    by_key = {str(row.get("device_key")): row for row in device_rows if row.get("device_key")}
+    pairs = []
+    visited = set()
+    for row in device_rows:
+        if row.get("role") != "MASTER":
+            continue
+        master_key = str(row.get("device_key") or "")
+        peer_key = str(row.get("partner_device_key") or "")
+        peer = by_key.get(peer_key)
+        if not peer_key or not peer:
+            status = "master_only"
+        elif peer.get("role") != "BACKUP" or str(peer.get("partner_device_key") or "") != master_key:
+            status = "incomplete_or_mismatched"
+        else:
+            status = "valid"
+        visited.add(master_key)
+        if peer_key:
+            visited.add(peer_key)
+        pairs.append({
+            "site_id": row.get("site_id"),
+            "master_device_key": master_key,
+            "master_connection_status": row.get("hardware_connection_status", "unknown"),
+            "backup_device_key": peer_key or None,
+            "backup_connection_status": peer.get("hardware_connection_status", "unknown") if peer else "not_registered",
+            "status": status,
+        })
+    for row in device_rows:
+        key = str(row.get("device_key") or "")
+        if row.get("role") == "BACKUP" and key not in visited:
+            pairs.append({"site_id": row.get("site_id"), "master_device_key": None, "backup_device_key": key, "backup_connection_status": row.get("hardware_connection_status", "unknown"), "status": "orphan_backup"})
+    return pairs
+
 def _summarize_product_bindings(device_rows):
     """Report explicit product associations; duplicates and missing keys fail closed."""
     required_products = ("safe_elec", "auto_iot_pro")
@@ -1150,6 +1184,8 @@ def load_auto_iot_core_snapshot():
                 "firmware_version": row.get("firmware_version"),
                 "capabilities": capabilities,
                 "partner_device_key": metadata.get("partner_device_key") or capabilities.get("failover_peer"),
+                "site_id": metadata.get("site_id") or metadata.get("site_key") or metadata.get("site_name"),
+                "site_name": metadata.get("site_name"),
                 "last_seen_at": row.get("last_seen_at"),
                 "last_telemetry_received_at": latest_received_by_device.get(row.get("id")),
                 "hardware_connection_status": "live" if _iot_activity_is_live(latest_received_by_device.get(row.get("id"))) else "awaiting_hardware",
@@ -1165,6 +1201,7 @@ def load_auto_iot_core_snapshot():
             "project_status": iot_project.get("status"),
             "devices": device_rows,
             "device_pair": _summarize_iot_core_device_pair(device_rows),
+            "device_pairs": _summarize_iot_core_device_pairs(device_rows),
             "product_bindings": _summarize_product_bindings(device_rows),
         }
     except Exception as exc:
@@ -1258,6 +1295,7 @@ def jarvis_auto_iot_health():
         "iot_core_connection_error": snapshot.get("reason"),
         "registered_devices_loaded": len(device_rows),
         "device_pair": snapshot.get("device_pair", {"status": "unavailable"}),
+        "device_pairs": snapshot.get("device_pairs", []),
         "product_bindings": snapshot.get("product_bindings", {"status": "unavailable"}),
         "sensor_profile_references_present": sum(
             1 for row in device_rows if row.get("sensor_profile_reference_present")
