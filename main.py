@@ -343,7 +343,15 @@ def _apply_dashboard_telemetry(device, row):
         received_dt = datetime.fromisoformat(str(received_at).replace("Z", "+00:00"))
         if received_dt.tzinfo is None:
             received_dt = received_dt.astimezone()
-        age = max(0.0, (datetime.now().astimezone() - received_dt.astimezone()).total_seconds())
+        age = (datetime.now().astimezone() - received_dt.astimezone()).total_seconds()
+        if age < 0:
+            device["telemetry_age_seconds"] = None
+            device["telemetry_stale"] = True
+            device["telemetry_status"] = "invalid_timestamp"
+            device["is_online"] = False
+            device["status_summary"] = "offline"
+            _clear_dashboard_sensor_values(device, "เวลาข้อมูลไม่ถูกต้อง")
+            return
         device["telemetry_age_seconds"] = round(age, 1)
         device["telemetry_stale"] = age >= CONFIG["STANDARD"]["OFFLINE_SEC"]
         device["telemetry_status"] = "stale" if device["telemetry_stale"] else "live"
@@ -1621,8 +1629,9 @@ def get_device_config():
 @device_api_required
 def get_data():
     dev_id = request.args.get("device_id", "").strip()
-    if not _safe_elec_device_record(dev_id):
-        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
+    record = _safe_elec_device_record(dev_id)
+    if not record or record.get("installation_status") != "installed":
+        return jsonify({"ok": False, "error": "DEVICE_NOT_INSTALLED"}), 403
     for d in devices:
         if d["device_id"] == dev_id:
             return jsonify({
