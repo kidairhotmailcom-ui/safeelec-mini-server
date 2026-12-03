@@ -1041,10 +1041,36 @@ def _summarize_iot_core_device_pairs(device_rows):
             continue
         master_key = str(row.get("device_key") or "")
         peer_key = str(row.get("partner_device_key") or "")
-        peer = by_key.get(peer_key)
+        peer = by_key.get(peer_key) if peer_key else None
+
+        # Some existing registries store the relationship only on the BACKUP.
+        # Accept that one-way declaration only when it identifies exactly one
+        # BACKUP and the site boundary is consistent; never guess across sites.
+        if not peer_key:
+            candidates = [
+                candidate for candidate in device_rows
+                if candidate.get("role") == "BACKUP"
+                and str(candidate.get("partner_device_key") or "") == master_key
+                and not (
+                    row.get("site_id") and candidate.get("site_id")
+                    and row.get("site_id") != candidate.get("site_id")
+                )
+            ]
+            if len(candidates) == 1:
+                peer = candidates[0]
+                peer_key = str(peer.get("device_key") or "")
+            elif len(candidates) > 1:
+                peer = None
+                peer_key = ""
+
         if not peer_key or not peer:
-            status = "master_only"
-        elif peer.get("role") != "BACKUP" or str(peer.get("partner_device_key") or "") != master_key or (row.get("site_id") and peer.get("site_id") and row.get("site_id") != peer.get("site_id")):
+            status = "master_only" if not peer_key else "incomplete_or_mismatched"
+        elif peer.get("role") != "BACKUP" or (
+            str(peer.get("partner_device_key") or "") not in ("", master_key)
+        ) or (
+            row.get("site_id") and peer.get("site_id")
+            and row.get("site_id") != peer.get("site_id")
+        ):
             status = "incomplete_or_mismatched"
         else:
             status = "valid"
