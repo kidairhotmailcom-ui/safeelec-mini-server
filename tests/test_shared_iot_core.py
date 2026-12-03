@@ -37,13 +37,12 @@ class SharedIotCoreTests(unittest.TestCase):
                 "last_seen_at": None, "firmware_version": "1.0"
             },
         ]
-        telemetry = [{"device_id": "device-master-uuid", "received_at": "2026-12-02T00:00:00Z"}]
         with patch.dict(os.environ, {"IOT_PROJECT_KEY": "shared-project"}), \
              patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
              patch.object(main, "SUPABASE_SERVICE_ROLE_KEY", "test-only"), \
              patch.object(main, "_db_enabled", return_value=True), \
              patch("main.requests.get", side_effect=[
-                 FakeResponse(project), FakeResponse(devices), FakeResponse(telemetry)
+                 FakeResponse(project), FakeResponse(devices)
              ]) as get:
             snapshot = main.load_auto_iot_core_snapshot()
 
@@ -51,12 +50,14 @@ class SharedIotCoreTests(unittest.TestCase):
         self.assertEqual(snapshot["device_pair"]["status"], "valid")
         self.assertEqual(snapshot["device_pair"]["master_device_key"], "ESP-MASTER")
         self.assertEqual(snapshot["device_pair"]["backup_device_key"], "ESP-BACKUP")
+        self.assertEqual(len(snapshot["device_pairs"]), 1)
+        self.assertEqual(snapshot["device_pairs"][0]["status"], "valid")
         self.assertEqual(len(snapshot["devices"]), 2)
         self.assertEqual(snapshot["product_bindings"]["status"], "missing_or_unverified")
         self.assertFalse(snapshot["devices"][0]["sensor_profile_reference_present"])
         requested_urls = [call.args[0] for call in get.call_args_list]
         self.assertTrue(any("/iot_core_devices" in url for url in requested_urls))
-        self.assertTrue(any("/iot_core_telemetry" in url for url in requested_urls))
+        self.assertFalse(any("/iot_core_telemetry" in url for url in requested_urls))
         self.assertFalse(any("safe_elec_iot_core_mappings" in url for url in requested_urls))
         self.assertFalse(any("safe_elec_devices" in url for url in requested_urls))
         self.assertNotIn("payload", snapshot["devices"][0])
@@ -87,6 +88,27 @@ class SharedIotCoreTests(unittest.TestCase):
         device = body["devices"][0]
         for forbidden in ("current_temp", "humidity", "relay_state", "safety_lock", "fault_list", "iot_core_payload"):
             self.assertNotIn(forbidden, device)
+
+    def test_multiple_independent_device_pairs_are_summarized_separately(self):
+        rows = [
+            {"device_key": "M-A", "role": "MASTER", "partner_device_key": "B-A", "site_id": "SITE-A", "hardware_connection_status": "live"},
+            {"device_key": "B-A", "role": "BACKUP", "partner_device_key": "M-A", "site_id": "SITE-A", "hardware_connection_status": "awaiting_hardware"},
+            {"device_key": "M-B", "role": "MASTER", "partner_device_key": "B-B", "site_id": "SITE-B", "hardware_connection_status": "live"},
+            {"device_key": "B-B", "role": "BACKUP", "partner_device_key": "M-B", "site_id": "SITE-B", "hardware_connection_status": "live"},
+        ]
+        pairs = main._summarize_iot_core_device_pairs(rows)
+        self.assertEqual(len(pairs), 2)
+        self.assertEqual([pair["status"] for pair in pairs], ["valid", "valid"])
+        self.assertEqual([pair["site_id"] for pair in pairs], ["SITE-A", "SITE-B"])
+
+    def test_unpaired_backup_is_reported_as_orphan_not_joined_to_other_site(self):
+        rows = [
+            {"device_key": "M-A", "role": "MASTER", "partner_device_key": "B-A", "site_id": "SITE-A"},
+            {"device_key": "B-B", "role": "BACKUP", "partner_device_key": "M-B", "site_id": "SITE-B"},
+        ]
+        pairs = main._summarize_iot_core_device_pairs(rows)
+        self.assertEqual(pairs[0]["status"], "master_only")
+        self.assertEqual(pairs[1]["status"], "orphan_backup")
 
     def test_master_only_is_a_supported_pre_hardware_state(self):
         summary = main._summarize_iot_core_device_pair([
