@@ -1268,7 +1268,7 @@ def jarvis_device_fleet():
     search = str(request.args.get("q", "")).strip()[:100]
     site = str(request.args.get("site", "")).strip()[:100]
     status_filter = str(request.args.get("status", "")).strip().lower()
-    if status_filter not in ("", "online", "offline", "awaiting_installation"):
+    if status_filter not in ("", "online", "offline", "awaiting_installation", "retired"):
         return jsonify({"ok": False, "error": "INVALID_STATUS_FILTER"}), 400
     params = {"select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
     if search:
@@ -1276,8 +1276,8 @@ def jarvis_device_fleet():
         params["or"] = "(device_id.ilike.*" + escaped + "*,device_name.ilike.*" + escaped + "*)"
     if site:
         params["site_name"] = "ilike.*" + site.replace("*", "") + "*"
-    if status_filter == "awaiting_installation":
-        params["installation_status"] = "eq.awaiting_installation"
+    if status_filter in ("awaiting_installation", "retired"):
+        params["installation_status"] = "eq." + status_filter
     elif status_filter in ("online", "offline"):
         params["installation_status"] = "eq.installed"
         cutoff = datetime.now().astimezone().timestamp() - CONFIG["STANDARD"]["OFFLINE_SEC"]
@@ -1297,8 +1297,9 @@ def jarvis_device_fleet():
         for row in rows:
             last_seen = row.get("last_seen")
             age = None
-            status = "awaiting_installation" if row.get("installation_status") == "awaiting_installation" else "offline"
-            if last_seen:
+            installation_status = row.get("installation_status") or "awaiting_installation"
+            status = installation_status if installation_status in ("awaiting_installation", "retired") else "offline"
+            if installation_status == "installed" and last_seen:
                 try:
                     seen = datetime.fromisoformat(str(last_seen).replace("Z", "+00:00"))
                     if seen.tzinfo is None: seen = seen.astimezone()
@@ -2138,8 +2139,29 @@ def ota_page():
 # Uses existing JARVIS_INTEGRATION_TOKEN and existing device credentials.
 # ==================================================
 def _safe_elec_ota_device_authorized(device_id):
-    # Any active registered device may use normal OTA; backup bridge routes remain role-restricted.
-    return bool(device_id and _safe_elec_device_record(device_id))
+    # Require both an active credential and a currently installed SAFE-ELEC registry row.
+    # This blocks stale credentials for removed, awaiting-installation, or retired devices.
+    if not device_id or not _db_enabled() or not _safe_elec_project_id():
+        return False
+    if not _safe_elec_device_record(device_id):
+        return False
+    try:
+        response = requests.get(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+            headers=_db_headers(),
+            params={
+                "device_id": f"eq.{device_id}",
+                "installation_status": "eq.installed",
+                "select": "device_id,installation_status",
+                "limit": "1",
+            },
+            timeout=8,
+        )
+        response.raise_for_status()
+        return bool(response.json())
+    except requests.RequestException as exc:
+        print(f"[SAFE_ELEC] OTA registry authorization failed: {type(exc).__name__}")
+        return False
 
 def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary=False):
     if not JARVIS_INTEGRATION_TOKEN or len(JARVIS_INTEGRATION_TOKEN) < 32:
