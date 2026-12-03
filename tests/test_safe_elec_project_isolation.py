@@ -285,6 +285,18 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(device["status_summary"], "retired")
         self.assertEqual(device["telemetry_status"], "retired")
 
+
+    def test_dashboard_marks_future_telemetry_timestamp_invalid(self):
+        device = main.copy.deepcopy(main.TEMPLATE)
+        device.update({"device_id": "SAFE-FUTURE", "installation_status": "installed"})
+        future = (main.datetime.now().astimezone() + main.timedelta(hours=1)).isoformat()
+        main._apply_dashboard_telemetry(device, {
+            "received_at": future, "payload": {"sens_temp": 35.0}
+        })
+        self.assertFalse(device["is_online"])
+        self.assertEqual(device["telemetry_status"], "invalid_timestamp")
+        self.assertEqual(device["status_summary"], "offline")
+
     def test_offline_filter_includes_missing_and_future_heartbeat_rows(self):
         with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \
              patch.object(main, "_db_enabled", return_value=True), \
