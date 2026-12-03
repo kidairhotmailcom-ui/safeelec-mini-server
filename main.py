@@ -12,6 +12,7 @@ import json
 import hmac
 import hashlib
 import time
+import math
 from functools import wraps
 
 # ==============================
@@ -89,104 +90,129 @@ def _safe_elec_token_valid(device_key, token):
     digest=hashlib.sha256(token.encode("utf-8")).hexdigest()
     return hmac.compare_digest(digest,record["token_hash"])
 
+def _safe_elec_fetch_registry_rows(project_id):
+    """Read all native registry pages; do not silently truncate large fleets."""
+    rows, offset, page_size = [], 0, 1000
+    while True:
+        response = requests.get(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers=_db_headers(),
+            params={"project_id": f"eq.{project_id}",
+                    "select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at",
+                    "order": "created_at.asc,device_id.asc",
+                    "limit": str(page_size), "offset": str(offset)}, timeout=20)
+        response.raise_for_status()
+        batch = response.json()
+        if not isinstance(batch, list):
+            raise ValueError("SAFE_ELEC_REGISTRY_INVALID_RESPONSE")
+        rows.extend(batch)
+        if len(batch) < page_size:
+            break
+        offset += len(batch)
+    return rows
+
+
 def sync_safe_elec_device_registry():
-    """Load the native SAFE-ELEC registry; IoT Core mappings are optional enrichment."""
+    """Atomically reconcile in-memory devices with the complete native registry."""
     global _safe_elec_registry_last_sync
     if not _db_enabled() or time.time() - _safe_elec_registry_last_sync < 30:
         return
     project_id = _safe_elec_project_id()
     if not project_id:
-        print("[SAFE_ELEC] registry sync blocked: project unavailable")
+        print("[SAFE-ELEC] registry sync blocked: project unavailable")
         return
     try:
-        res = requests.get(
-            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
-            headers=_db_headers(),
-            params={
-                "project_id": f"eq.{project_id}",
-                "select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload",
-                "order": "created_at.asc,device_id.asc",
-                "limit": "20000",
-            },
-            timeout=12,
-        )
-        res.raise_for_status()
-        rows = res.json()
-        if not isinstance(rows, list):
-            raise ValueError("SAFE_ELEC_REGISTRY_INVALID_RESPONSE")
+        rows = _safe_elec_fetch_registry_rows(project_id)
+        fresh_devices, status_updates = [], []
+        now = datetime.now().astimezone()
         for row in rows:
             key = row.get("device_id")
-            if not key:
+            if not isinstance(key, str) or not key:
                 continue
-            dev = next((item for item in devices if item.get("device_id") == key), None)
-            if dev is None:
-                dev = copy.deepcopy(TEMPLATE)
-                dev["device_id"] = key
-                devices.append(dev)
-            dev["device_name"] = row.get("device_name") or key
-            dev["installation_status"] = row.get("installation_status") or "awaiting_installation"
-            dev["customer_id"] = row.get("customer_id") or dev.get("customer_id")
-            dev["site_name"] = row.get("site_name") or key
-            dev["province"] = row.get("province") or ""
-            dev["site_type"] = row.get("site_type") or ""
+            dev = copy.deepcopy(TEMPLATE)
+            dev.update({"device_id": key, "project_id": project_id,
+                        "device_name": row.get("device_name") or key,
+                        "installation_status": row.get("installation_status") or "awaiting_installation",
+                        "customer_id": row.get("customer_id") or "",
+                        "site_name": row.get("site_name") or key,
+                        "province": row.get("province") or "",
+                        "site_type": row.get("site_type") or ""})
             dev["role"] = "MASTER" if dev["site_type"] == "main" else "BACKUP" if dev["site_type"] == "backup" else "STANDALONE"
-            for field, value in (row.get("last_payload") or {}).items():
+            payload = _safe_elec_normalize_telemetry_payload(row.get("last_payload") or {})
+            for field, value in payload.items():
                 if field in dev and field not in ("sensors", "fault_list"):
                     dev[field] = value
-            if dev["installation_status"] == "retired":
-                dev["is_online"] = False
-                dev["status_summary"] = "retired"
-                continue
-            seen = row.get("last_seen")
-            if seen:
+            parsed = None
+            if row.get("last_seen"):
                 try:
-                    parsed = datetime.fromisoformat(str(seen).replace("Z", "+00:00"))
-                    if parsed.tzinfo:
-                        parsed = parsed.astimezone().replace(tzinfo=None)
-                    dev["last_seen"] = parsed
-                    dev["last_updated"] = parsed.strftime("%H:%M:%S")
-                    online_now = (datetime.now() - parsed).total_seconds() < CONFIG["STANDARD"]["OFFLINE_SEC"]
-                    dev["is_online"] = online_now
-                    dev["status_summary"] = "online" if online_now else "offline"
+                    parsed = datetime.fromisoformat(str(row["last_seen"]).replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.astimezone()
+                    dev["last_seen"] = parsed.astimezone().replace(tzinfo=None)
+                    dev["last_updated"] = parsed.astimezone().strftime("%H:%M:%S")
                 except (TypeError, ValueError):
                     dev["last_seen"] = None
-                    dev["is_online"] = False
-                    dev["status_summary"] = "awaiting_installation" if dev["installation_status"] == "awaiting_installation" else "offline"
+                    parsed = None
+            installation = dev["installation_status"]
+            if installation == "retired":
+                dev["is_online"], dev["status_summary"] = False, "retired"
+            elif installation == "awaiting_installation":
+                dev["is_online"], dev["status_summary"] = False, "awaiting_installation"
+            elif installation == "installed" and parsed is not None:
+                age = (now - parsed.astimezone()).total_seconds()
+                dev["is_online"] = 0 <= age < CONFIG["STANDARD"]["OFFLINE_SEC"]
+                dev["status_summary"] = "online" if dev["is_online"] else "offline"
             else:
-                dev["last_seen"] = None
                 dev["is_online"] = False
-                dev["status_summary"] = "awaiting_installation" if dev["installation_status"] == "awaiting_installation" else "offline"
+                dev["status_summary"] = "offline" if installation == "installed" else "unknown"
             if bool(row.get("is_online")) != bool(dev["is_online"]):
-                requests.patch(
+                status_updates.append((key, bool(dev["is_online"])))
+            fresh_devices.append(dev)
+        # Publish only after every page succeeds; stale rows cannot linger.
+        devices[:] = fresh_devices
+        _safe_elec_registry_last_sync = time.time()
+        for key, online in status_updates:
+            try:
+                update = requests.patch(
                     f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
                     headers={**_db_headers(), "Prefer": "return=minimal"},
                     params={"device_id": f"eq.{key}", "project_id": f"eq.{project_id}"},
-                    json={"is_online": bool(dev["is_online"]), "updated_at": datetime.now().astimezone().isoformat()},
-                    timeout=5,
-                ).raise_for_status()
-        _safe_elec_registry_last_sync = time.time()
-        print(f"[SAFE_ELEC] native registry synced: {len(rows)} device(s)")
+                    json={"is_online": online, "updated_at": datetime.now().astimezone().isoformat()},
+                    timeout=5)
+                update.raise_for_status()
+            except requests.RequestException as exc:
+                print(f"[SAFE-ELEC] status persistence failed for {key}: {type(exc).__name__}")
+        print(f"[SAFE-ELEC] native registry reconciled: {len(rows)} device(s)")
     except Exception as exc:
-        # Do not replace a previously loaded inventory with an empty list on read failure.
-        print(f"[SAFE_ELEC] registry sync failed: {type(exc).__name__}")
+        print(f"[SAFE-ELEC] registry sync failed: {type(exc).__name__}")
 
-def persist_safe_elec_telemetry(device_key,payload,observed_at):
-    if not _db_enabled(): return None
-    project_id=_safe_elec_project_id()
+def persist_safe_elec_telemetry(device_key, payload, observed_at):
+    if not _db_enabled():
+        return None
+    project_id = _safe_elec_project_id()
+    safe_payload = _safe_elec_normalize_telemetry_payload(payload)
     if not project_id or not _safe_elec_device_record(device_key):
-        print(f"[SAFE_ELEC] telemetry rejected: device credential not registered ({device_key})"); return False
-    timestamp=observed_at.astimezone().isoformat()
+        print(f"[SAFE-ELEC] telemetry rejected: device credential not registered ({device_key})")
+        return False
+    timestamp = observed_at.astimezone().isoformat()
     try:
-        res=requests.post(f"{SUPABASE_URL}/rest/v1/safe_elec_telemetry",headers={**_db_headers(),"Prefer":"return=minimal"},
-          json={"project_id":project_id,"device_id":device_key,"observed_at":timestamp,"payload":payload,
-                "quality":{"transport":"https","auth":"device_token"}},timeout=8)
-        res.raise_for_status()
-        res=requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-          params={"device_id":f"eq.{device_key}","project_id":f"eq.{project_id}"},
-          json={"is_online":True,"installation_status":"installed","last_seen":timestamp,"last_payload":payload,"updated_at":timestamp},timeout=8)
-        res.raise_for_status(); return True
+        response = requests.post(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_telemetry",
+            headers={**_db_headers(), "Prefer": "return=minimal"},
+            json={"project_id": project_id, "device_id": device_key, "observed_at": timestamp,
+                  "payload": safe_payload, "quality": {"transport": "https", "auth": "device_token"}},
+            timeout=8)
+        response.raise_for_status()
+        response = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+            headers={**_db_headers(), "Prefer": "return=minimal"},
+            params={"device_id": f"eq.{device_key}", "project_id": f"eq.{project_id}"},
+            json={"is_online": True, "installation_status": "installed", "last_seen": timestamp,
+                  "last_payload": safe_payload, "updated_at": timestamp}, timeout=8)
+        response.raise_for_status()
+        return True
     except Exception as exc:
-        print(f"[SAFE_ELEC] telemetry persistence failed: {type(exc).__name__}"); return False
+        print(f"[SAFE-ELEC] telemetry persistence failed: {type(exc).__name__}")
+        return False
 
 def _latest_safe_elec_telemetry(device_key):
     """Read the authoritative latest received telemetry, independent of web worker memory."""
@@ -295,10 +321,10 @@ def device_api_required(fn):
         )
 
         token = request.headers.get("X-Device-Token", "")
-        expected = DEVICE_TOKENS.get(device_id)
-
-        if not device_id or not token:
+        if not isinstance(device_id, str) or not device_id.strip() or not token:
             return jsonify({"ok": False, "error": "UNKNOWN_DEVICE"}), 401
+        device_id = device_id.strip()
+        expected = DEVICE_TOKENS.get(device_id)
 
         env_token_valid = bool(expected and hmac.compare_digest(token, expected))
         db_token_valid = False if env_token_valid else _safe_elec_token_valid(device_id, token)
@@ -404,6 +430,59 @@ FIELD_MAP = {
     "sens_ground": "sens_ground",
 }
 
+SAFE_ELEC_TELEMETRY_FIELDS = {
+    "current_temp", "humidity", "v_l1_l2", "v_l2_l3", "v_l3_l1",
+    "a_l1", "a_l2", "a_l3", "a_n", "power_kw",
+    "z1_v", "z1_a", "z1_w", "z2_v", "z2_a", "z2_w", "z3_v", "z3_a", "z3_w",
+    "z4_v", "z4_a", "z4_w", "z5_v", "z5_a", "z5_w", "z6_v", "z6_a", "z6_w",
+    "z_total_a", "gnd_resistance_ohm", "gnd_voltage_v", "power_status",
+    "wiring_fault", "critical_shutdown", "relay_state", "safety_lock",
+    "backup_active", "partner_online", "ip_address", "firmware_version", "connection_type",
+    "sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground",
+}
+SAFE_ELEC_NUMERIC_FIELDS = {
+    "current_temp", "humidity", "v_l1_l2", "v_l2_l3", "v_l3_l1",
+    "a_l1", "a_l2", "a_l3", "a_n", "power_kw",
+    "z1_v", "z1_a", "z1_w", "z2_v", "z2_a", "z2_w", "z3_v", "z3_a", "z3_w",
+    "z4_v", "z4_a", "z4_w", "z5_v", "z5_a", "z5_w", "z6_v", "z6_a", "z6_w",
+    "z_total_a", "gnd_resistance_ohm", "gnd_voltage_v",
+}
+SAFE_ELEC_BOOLEAN_FIELDS = {"wiring_fault", "critical_shutdown", "relay_state", "safety_lock", "backup_active", "partner_online"}
+
+
+def _safe_elec_normalize_telemetry_payload(payload):
+    """Identity, tenancy, role and installation fields remain server-owned."""
+    if not isinstance(payload, dict):
+        return {}
+    normalized = {}
+    for raw_key, value in payload.items():
+        key = str(raw_key).lower().strip()
+        field = FIELD_MAP.get(key, key)
+        if field not in SAFE_ELEC_TELEMETRY_FIELDS:
+            continue
+        if field in SAFE_ELEC_NUMERIC_FIELDS:
+            if isinstance(value, bool):
+                continue
+            try:
+                number = float(value)
+                if math.isfinite(number):
+                    normalized[field] = number
+            except (TypeError, ValueError, OverflowError):
+                continue
+        elif field in SAFE_ELEC_BOOLEAN_FIELDS:
+            if isinstance(value, bool):
+                normalized[field] = value
+        elif field in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+            if isinstance(value, bool) or isinstance(value, (int, float)):
+                if not isinstance(value, float) or math.isfinite(value):
+                    normalized[field] = value
+            elif isinstance(value, str):
+                normalized[field] = value[:128]
+        elif isinstance(value, str):
+            normalized[field] = value[:256]
+    return normalized
+
+
 DEVICE_LIST = [
     ("SAFE-001", "แผงหลัก+ย่อย อาคารหลัก", "CUST-0891", "ขอนแก่น", "office"),
     ("SAFE-001-BAK", "สำรอง — แผงหลัก อาคารหลัก", "CUST-0891", "ขอนแก่น", "office"),
@@ -476,20 +555,8 @@ import copy
 
 # สร้างรายการอุปกรณ์โดยเริ่มต้นเป็น OFFLINE จนกว่าจะได้รับข้อมูลจริงจาก ESP32
 # deepcopy ป้องกัน sensors ของอุปกรณ์หลายตัวใช้ object ร่วมกัน
+# Inventory is loaded exclusively from the authoritative SAFE-ELEC registry.
 devices = []
-for dev_id, site, cust, prov, stype in DEVICE_LIST:
-    d = copy.deepcopy(TEMPLATE)
-    d["device_id"] = dev_id
-    d["site_name"] = site
-    d["customer_id"] = cust
-    d["province"] = prov
-    d["site_type"] = stype
-    d["last_updated"] = "-"
-    d["last_seen"] = None
-    d["is_online"] = False
-    d["sensors"]["esp"].update({"value": "ไม่เชื่อมต่อ", "ok": None})
-    d["sensors"]["comm"].update({"value": "ไม่เชื่อมต่อ", "ok": None})
-    devices.append(d)
 
 def send_line_alert(message):
     token = CONFIG["ALERT"]["LINE_TOKEN"]
@@ -973,15 +1040,34 @@ def check_login():
 
 @app.before_request
 def update_online():
-    now = datetime.now()
     sync_safe_elec_device_registry()
-    for d in devices:
-        if d["last_seen"]:
-            sec = (now - d["last_seen"]).total_seconds()
-            d["is_online"] = sec < CONFIG["STANDARD"]["OFFLINE_SEC"]
+    now = datetime.now().astimezone()
+    for device in devices:
+        installation = device.get("installation_status")
+        last_seen = device.get("last_seen")
+        parsed = None
+        if isinstance(last_seen, datetime):
+            parsed = last_seen.astimezone()
+        elif isinstance(last_seen, str) and last_seen:
+            try:
+                parsed = datetime.fromisoformat(last_seen.replace("Z", "+00:00")).astimezone()
+            except (TypeError, ValueError):
+                parsed = None
+        if installation in ("retired", "awaiting_installation"):
+            device["is_online"] = False
+        elif installation == "installed" and parsed is not None:
+            age = (now - parsed).total_seconds()
+            device["is_online"] = 0 <= age < CONFIG["STANDARD"]["OFFLINE_SEC"]
         else:
-            d["is_online"] = False
-        check_all(d)
+            device["is_online"] = False
+        check_all(device)
+        if installation == "retired":
+            device["status_summary"] = "retired"
+        elif installation == "awaiting_installation":
+            device["status_summary"] = "awaiting_installation"
+        else:
+            device["status_summary"] = "online" if device["is_online"] else "offline"
+
 
 # ===== หน้าแรก =====
 def jarvis_api_required(fn):
@@ -1446,56 +1532,41 @@ def get_data():
 @app.route("/api/data", methods=["POST"])
 @device_api_required
 def receive():
-    data = request.get_json(force=True) or {}
-    now = datetime.now()
-    normalized = {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_TELEMETRY_PAYLOAD"}), 400
+    raw = {}
     for key, value in data.items():
-        key_low = key.lower().strip()
-        std_key = FIELD_MAP.get(key_low, key_low)
-        normalized[std_key] = value
-    dev_id = normalized.get("device_id", "")
-    if not dev_id:
-        return jsonify({"ok": False, "error": "ต้องระบุ device_id"}), 400
-    d = next((dev for dev in devices if dev["device_id"] == dev_id), None)
-    if not d:
-        return jsonify({"ok": False, "error": f"ไม่พบอุปกรณ์: {dev_id}"}), 404
-    for k, v in normalized.items():
-        if k in d and k not in ["sensors", "fault_list"]:
-            d[k] = v
-    # Copy sensor telemetry into the exact structure consumed by the dashboard
-    # before check_all() evaluates sensor status.
-    for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
-        if sensor_key not in normalized:
-            continue
-        sensor_value = normalized[sensor_key]
-        if isinstance(sensor_value, bool):
-            d["sensors"][sensor_key]["value"] = sensor_value
-        elif isinstance(sensor_value, (int, float)):
-            d["sensors"][sensor_key]["value"] = sensor_value
-        elif sensor_value is None or sensor_value == "":
-            d["sensors"][sensor_key]["value"] = "รอข้อมูล"
-        else:
-            # Firmware may encode numeric readings as JSON strings.
-            try:
-                numeric_value = float(str(sensor_value).strip())
-                d["sensors"][sensor_key]["value"] = numeric_value
-            except (TypeError, ValueError):
-                d["sensors"][sensor_key]["value"] = sensor_value
-    d["last_updated"] = now.strftime("%H:%M:%S")
-    d["last_seen"] = now
-    d["is_online"] = True
-    d = check_all(d)
-    persisted = persist_safe_elec_telemetry(dev_id, normalized, now)
-    if persisted is False:
+        key_low = str(key).lower().strip()
+        raw[FIELD_MAP.get(key_low, key_low)] = value
+    dev_id = raw.get("device_id", "")
+    if not isinstance(dev_id, str) or not dev_id.strip():
+        return jsonify({"ok": False, "error": "DEVICE_ID_REQUIRED"}), 400
+    dev_id = dev_id.strip()
+    if not _safe_elec_device_record(dev_id):
+        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
+    device = next((item for item in devices if item.get("device_id") == dev_id), None)
+    if device is None:
+        return jsonify({"ok": False, "error": "DEVICE_REGISTRY_SYNC_PENDING"}), 503
+    telemetry = _safe_elec_normalize_telemetry_payload(raw)
+    now = datetime.now().astimezone()
+    if persist_safe_elec_telemetry(dev_id, telemetry, now) is not True:
         return jsonify({"ok": False, "error": "SAFE_ELEC_PERSISTENCE_FAILED"}), 503
-    return jsonify({
-        "ok": True,
-        "device_id": dev_id,
-        "role": d["role"],
-        "backup_active": d["backup_active"],
-        "status": d["status_summary"],
-        "received_fields": len(normalized)
-    }), 200
+    for key, value in telemetry.items():
+        if key in device and key not in ("sensors", "fault_list"):
+            device[key] = value
+    for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+        if sensor_key in telemetry:
+            device["sensors"][sensor_key]["value"] = telemetry[sensor_key]
+    device["installation_status"] = "installed"
+    device["last_updated"] = now.strftime("%H:%M:%S")
+    device["last_seen"] = now.replace(tzinfo=None)
+    device["is_online"] = True
+    check_all(device)
+    device["status_summary"] = "online"
+    return jsonify({"ok": True, "device_id": dev_id, "role": device["role"],
+                    "backup_active": device["backup_active"], "status": device["status_summary"],
+                    "received_fields": len(telemetry)}), 200
 
 @app.route("/api/devices/<device_id>/name", methods=["POST"])
 def update_device_name(device_id):
