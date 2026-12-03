@@ -314,13 +314,8 @@ def _apply_dashboard_telemetry(device, row):
         device["status_summary"] = "offline"
         _clear_dashboard_sensor_values(device, "ยังไม่มีข้อมูล")
         return
-    payload = row.get("payload")
-    if not isinstance(payload, dict):
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
-    for key, value in payload.items():
-        normalized_key = FIELD_MAP.get(str(key).lower().strip(), str(key).lower().strip())
+    payload = _safe_elec_normalize_telemetry_payload(row.get("payload"))
+    for normalized_key, value in payload.items():
         if normalized_key in device and normalized_key not in ("sensors", "fault_list"):
             device[normalized_key] = value
     for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
