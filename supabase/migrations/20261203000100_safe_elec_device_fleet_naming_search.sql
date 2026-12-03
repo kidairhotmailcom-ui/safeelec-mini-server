@@ -5,6 +5,9 @@ update public.safe_elec_devices set device_name = device_id where device_name is
 alter table public.safe_elec_devices alter column device_name set default '';
 alter table public.safe_elec_devices alter column device_name set not null;
 
+-- Trigram indexes support substring search used by the fleet API.
+create extension if not exists pg_trgm;
+
 create or replace function public.safe_elec_assign_device_name()
 returns trigger language plpgsql set search_path = public as $$
 begin
@@ -29,9 +32,6 @@ create index if not exists safe_elec_devices_last_seen_idx
   on public.safe_elec_devices (last_seen desc);
 create index if not exists safe_elec_devices_created_id_idx
   on public.safe_elec_devices (created_at, device_id);
-
--- Trigram indexes support substring search used by the fleet API.
-create extension if not exists pg_trgm;
 
 -- Credential provisioning is project-scoped and no longer limited to two hard-coded IDs.
 create or replace function public.provision_safe_elec_device_credential(p_project_key text,p_device_key text,p_expected_role text,p_token_hash text)
