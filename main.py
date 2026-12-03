@@ -131,7 +131,7 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
         res.raise_for_status()
         res=requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
           params={"device_id":f"eq.{device_key}"},
-          json={"is_online":True,"last_seen":timestamp,"last_payload":payload,"updated_at":timestamp},timeout=8)
+          json={"is_online":True,"installation_status":"installed","last_seen":timestamp,"last_payload":payload,"updated_at":timestamp},timeout=8)
         res.raise_for_status(); return True
     except Exception as exc:
         print(f"[SAFE_ELEC] telemetry persistence failed: {type(exc).__name__}"); return False
@@ -1197,7 +1197,7 @@ def jarvis_device_fleet():
     status_filter = str(request.args.get("status", "")).strip().lower()
     if status_filter not in ("", "online", "offline", "awaiting_installation"):
         return jsonify({"ok": False, "error": "INVALID_STATUS_FILTER"}), 400
-    params = {"select": "device_id,device_name,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
+    params = {"select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
     if search:
         escaped = search.replace(",", "").replace("*", "")
         params["or"] = "(device_id.ilike.*" + escaped + "*,device_name.ilike.*" + escaped + "*)"
@@ -1223,7 +1223,7 @@ def jarvis_device_fleet():
         for row in rows:
             last_seen = row.get("last_seen")
             age = None
-            status = "awaiting_installation"
+            status = "awaiting_installation" if row.get("installation_status") == "awaiting_installation" else "offline"
             if last_seen:
                 try:
                     seen = datetime.fromisoformat(str(last_seen).replace("Z", "+00:00"))
@@ -1231,7 +1231,7 @@ def jarvis_device_fleet():
                     age = max(0, round((now - seen.astimezone()).total_seconds(), 1))
                     status = "online" if age < CONFIG["STANDARD"]["OFFLINE_SEC"] else "offline"
                 except (TypeError, ValueError): status = "unknown"
-            results.append({"device_id": row.get("device_id"), "device_name": row.get("device_name") or row.get("device_id"), "customer_id": row.get("customer_id"), "site_name": row.get("site_name"), "province": row.get("province"), "device_type": row.get("site_type"), "status": status, "last_seen": last_seen, "telemetry_age_seconds": age, "firmware_version": (row.get("last_payload") or {}).get("firmware_version"), "registered_at": row.get("created_at")})
+            results.append({"device_id": row.get("device_id"), "device_name": row.get("device_name") or row.get("device_id"), "customer_id": row.get("customer_id"), "site_name": row.get("site_name"), "province": row.get("province"), "device_type": row.get("site_type"), "installation_status": row.get("installation_status"), "status": status, "last_seen": last_seen, "telemetry_age_seconds": age, "firmware_version": (row.get("last_payload") or {}).get("firmware_version"), "registered_at": row.get("created_at")})
         return jsonify({"ok": True, "project_key": SAFE_ELEC_PROJECT_KEY, "page": page, "page_size": page_size, "total": total, "has_more": (page * page_size < total) if total is not None else (len(rows) == page_size), "filters": {"q": search, "site": site, "status": status_filter}, "devices": results}), 200
     except requests.RequestException as exc:
         print(f"[SAFE_ELEC] fleet inventory read failed: {type(exc).__name__}")
