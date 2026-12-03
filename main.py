@@ -2427,7 +2427,7 @@ def ota_page():
 # JARVIS SIGNED FIRMWARE DEVICE BRIDGE
 # Uses existing JARVIS_INTEGRATION_TOKEN and existing device credentials.
 # ==================================================
-def _safe_elec_ota_device_authorized(device_id):
+def _safe_elec_ota_device_authorized(device_id, required_site_type=None):
     # Require both an active credential and a currently installed SAFE-ELEC registry row.
     # This blocks stale credentials for removed, awaiting-installation, or retired devices.
     if not device_id or not _db_enabled() or not _safe_elec_project_id():
@@ -2435,20 +2435,24 @@ def _safe_elec_ota_device_authorized(device_id):
     if not _safe_elec_device_record(device_id):
         return False
     try:
+        params = {
+            "device_id": f"eq.{device_id}",
+            "project_id": f"eq.{_safe_elec_project_id()}",
+            "installation_status": "eq.installed",
+            "select": "device_id,installation_status,site_type",
+            "limit": "1",
+        }
+        if required_site_type:
+            params["site_type"] = "eq." + required_site_type
         response = requests.get(
             f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
-            headers=_db_headers(),
-            params={
-                "device_id": f"eq.{device_id}",
-                "project_id": f"eq.{_safe_elec_project_id()}",
-                "installation_status": "eq.installed",
-                "select": "device_id,installation_status",
-                "limit": "1",
-            },
-            timeout=8,
+            headers=_db_headers(), params=params, timeout=8,
         )
         response.raise_for_status()
-        return bool(response.json())
+        rows = response.json()
+        return bool(rows) and (
+            required_site_type is None or rows[0].get("site_type") == required_site_type
+        )
     except requests.RequestException as exc:
         print(f"[SAFE_ELEC] OTA registry authorization failed: {type(exc).__name__}")
         return False
@@ -2562,7 +2566,7 @@ def jarvis_firmware_download(update_id):
 @device_api_required
 def jarvis_firmware_backup_pending():
     device_id = request.args.get("device_id", "").strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id):
+    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main"):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/pending?device_id=SAFE-001",
