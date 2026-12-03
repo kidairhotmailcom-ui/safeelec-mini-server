@@ -312,6 +312,24 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(device["telemetry_status"], "retired")
 
 
+
+    def test_dashboard_telemetry_cannot_override_registry_identity(self):
+        device = main.copy.deepcopy(main.TEMPLATE)
+        device.update({"device_id": "SAFE-A", "device_name": "Main panel",
+                       "site_name": "SITE-A", "role": "MASTER",
+                       "installation_status": "installed", "is_online": False})
+        main._apply_dashboard_telemetry(device, {
+            "received_at": main.datetime.now().astimezone().isoformat(),
+            "payload": {"device_name": "Spoofed", "site_name": "SITE-B",
+                        "installation_status": "retired", "role": "BACKUP",
+                        "current_temp": 29.5},
+        })
+        self.assertEqual(device["device_name"], "Main panel")
+        self.assertEqual(device["site_name"], "SITE-A")
+        self.assertEqual(device["role"], "MASTER")
+        self.assertEqual(device["installation_status"], "installed")
+        self.assertEqual(device["current_temp"], 29.5)
+
     def test_dashboard_marks_future_telemetry_timestamp_invalid(self):
         device = main.copy.deepcopy(main.TEMPLATE)
         device.update({"device_id": "SAFE-FUTURE", "installation_status": "installed"})
