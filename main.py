@@ -1044,7 +1044,7 @@ def _summarize_iot_core_device_pairs(device_rows):
         peer = by_key.get(peer_key)
         if not peer_key or not peer:
             status = "master_only"
-        elif peer.get("role") != "BACKUP" or str(peer.get("partner_device_key") or "") != master_key:
+        elif peer.get("role") != "BACKUP" or str(peer.get("partner_device_key") or "") != master_key or (row.get("site_id") and peer.get("site_id") and row.get("site_id") != peer.get("site_id")):
             status = "incomplete_or_mismatched"
         else:
             status = "valid"
