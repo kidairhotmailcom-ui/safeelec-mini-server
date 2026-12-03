@@ -47,7 +47,8 @@ declare v_site_type text; v_role text;
 begin
  if p_project_key is null or btrim(p_project_key) = ''
  or p_device_key is null or btrim(p_device_key) = ''
- or p_expected_role not in ('master','backup','standalone') or p_token_hash !~ '^[0-9a-f]{64}
+ or p_expected_role is null or p_expected_role not in ('master','backup','standalone')
+ or p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
    raise exception 'INVALID_SAFE_ELEC_CREDENTIAL_REQUEST';
  end if;
  if not exists(select 1 from public.safe_elec_projects where project_key=p_project_key and status='active') then
