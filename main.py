@@ -429,8 +429,8 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "true").strip().lower() in ("1", "true", "yes"),
 )
 _safe_elec_allowed_origins = [
-    origin.strip() for origin in os.environ.get("SAFE_ELEC_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
+    origin.strip().rstrip("/") for origin in os.environ.get("SAFE_ELEC_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip() and "*" not in origin and not origin.strip().startswith("^")
 ]
 CORS(app, origins=_safe_elec_allowed_origins, supports_credentials=True)
 
