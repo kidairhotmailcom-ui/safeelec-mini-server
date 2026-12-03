@@ -194,6 +194,20 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(waiting["status_summary"], "awaiting_installation")
 
 
+
+    def test_backup_bridge_requires_installed_master_role(self):
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_device_record", return_value={
+                 "device_id": "SAFE-001", "installation_status": "installed"
+             }), \
+             patch("main.requests.get", return_value=FakeResponse([{
+                 "device_id": "SAFE-001", "installation_status": "installed", "site_type": "backup"
+             }])) as get:
+            allowed = main._safe_elec_ota_device_authorized("SAFE-001", required_site_type="main")
+        self.assertFalse(allowed)
+        self.assertEqual(get.call_args.kwargs["params"]["site_type"], "eq.main")
+
     def test_ota_update_id_rejects_path_traversal_and_query_syntax(self):
         self.assertTrue(main._safe_elec_valid_update_id("9f4b1d7a-1234_abcd"))
         for value in ("../admin", "x/y", "a?b=c", "", None, "x" * 129):
