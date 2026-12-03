@@ -389,6 +389,12 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(response.get_json()["error"], "ADMIN_REQUIRED")
         report.assert_not_called()
 
+
+    def test_configured_login_password_requires_minimum_length(self):
+        with patch.dict("os.environ", {"TEST_SHORT_PASSWORD": "123456", "TEST_STRONG_PASSWORD": "a-long-password"}):
+            self.assertEqual(main._safe_elec_configured_password("TEST_SHORT_PASSWORD"), "")
+            self.assertEqual(main._safe_elec_configured_password("TEST_STRONG_PASSWORD"), "a-long-password")
+
     def test_login_rejects_account_without_configured_password(self):
         user = {"password": "", "name": "Admin", "customer_id": "ALL"}
         with patch.dict(main.USER_DB, {"admin": user}):
