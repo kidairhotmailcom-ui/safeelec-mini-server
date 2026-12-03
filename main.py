@@ -2203,6 +2203,7 @@ def _safe_elec_ota_device_authorized(device_id):
             headers=_db_headers(),
             params={
                 "device_id": f"eq.{device_id}",
+                "project_id": f"eq.{_safe_elec_project_id()}",
                 "installation_status": "eq.installed",
                 "select": "device_id,installation_status",
                 "limit": "1",
