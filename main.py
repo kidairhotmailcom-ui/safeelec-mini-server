@@ -127,6 +127,7 @@ def sync_safe_elec_device_registry():
     if not project_id:
         _safe_elec_registry_available = False
         _safe_elec_registry_last_error = "PROJECT_UNAVAILABLE"
+        _safe_elec_registry_last_sync = time.time()
         print("[SAFE-ELEC] registry sync blocked: project unavailable")
         return
     try:
@@ -196,6 +197,7 @@ def sync_safe_elec_device_registry():
     except Exception as exc:
         _safe_elec_registry_available = False
         _safe_elec_registry_last_error = type(exc).__name__
+        _safe_elec_registry_last_sync = time.time()
         print(f"[SAFE-ELEC] registry sync failed: {type(exc).__name__}")
 
 def persist_safe_elec_telemetry(device_key, payload, observed_at):
@@ -1544,6 +1546,8 @@ def health():
         "service": "SAFE-ELEC",
         "safe_elec_db_configured": _db_enabled(),
         "safe_elec_project_connected": bool(project_id),
+        "device_registry_available": _safe_elec_registry_available,
+        "device_registry_error": _safe_elec_registry_last_error,
         "registered_devices_loaded": len(devices),
     }), 200
 
