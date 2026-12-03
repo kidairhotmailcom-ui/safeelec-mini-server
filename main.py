@@ -1178,6 +1178,65 @@ def load_auto_iot_core_snapshot():
         }
 
 
+@app.route("/api/jarvis/v1/devices", methods=["GET"])
+@jarvis_api_required
+def jarvis_device_fleet():
+    """Paginated, project-scoped SAFE-ELEC inventory with truthful per-device status."""
+    if not _db_enabled():
+        return jsonify({"ok": False, "error": "DEVICE_REGISTRY_UNAVAILABLE"}), 503
+    project_id = _safe_elec_project_id()
+    if not project_id:
+        return jsonify({"ok": False, "error": "SAFE_ELEC_PROJECT_UNAVAILABLE"}), 503
+    try:
+        page = max(1, min(int(request.args.get("page", "1")), 1000000))
+        page_size = max(1, min(int(request.args.get("page_size", "50")), 200))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "INVALID_PAGINATION"}), 400
+    search = str(request.args.get("q", "")).strip()[:100]
+    site = str(request.args.get("site", "")).strip()[:100]
+    status_filter = str(request.args.get("status", "")).strip().lower()
+    if status_filter not in ("", "online", "offline", "awaiting_installation"):
+        return jsonify({"ok": False, "error": "INVALID_STATUS_FILTER"}), 400
+    params = {"select": "device_id,device_name,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
+    if search:
+        escaped = search.replace(",", "").replace("*", "")
+        params["or"] = "(device_id.ilike.*" + escaped + "*,device_name.ilike.*" + escaped + "*)"
+    if site:
+        params["site_name"] = "ilike.*" + site.replace("*", "") + "*"
+    if status_filter == "awaiting_installation":
+        params["last_seen"] = "is.null"
+    elif status_filter in ("online", "offline"):
+        cutoff = datetime.now().astimezone().timestamp() - CONFIG["STANDARD"]["OFFLINE_SEC"]
+        op = "gte." if status_filter == "online" else "lt."
+        params["last_seen"] = op + datetime.fromtimestamp(cutoff).astimezone().isoformat()
+    try:
+        response = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers={**_db_headers(), "Prefer": "count=exact"}, params=params, timeout=12)
+        response.raise_for_status()
+        rows = response.json()
+        content_range = response.headers.get("Content-Range", "")
+        total = None
+        if "/" in content_range:
+            try: total = int(content_range.rsplit("/", 1)[1])
+            except ValueError: total = None
+        now = datetime.now().astimezone()
+        results = []
+        for row in rows:
+            last_seen = row.get("last_seen")
+            age = None
+            status = "awaiting_installation"
+            if last_seen:
+                try:
+                    seen = datetime.fromisoformat(str(last_seen).replace("Z", "+00:00"))
+                    if seen.tzinfo is None: seen = seen.astimezone()
+                    age = max(0, round((now - seen.astimezone()).total_seconds(), 1))
+                    status = "online" if age < CONFIG["STANDARD"]["OFFLINE_SEC"] else "offline"
+                except (TypeError, ValueError): status = "unknown"
+            results.append({"device_id": row.get("device_id"), "device_name": row.get("device_name") or row.get("device_id"), "customer_id": row.get("customer_id"), "site_name": row.get("site_name"), "province": row.get("province"), "device_type": row.get("site_type"), "status": status, "last_seen": last_seen, "telemetry_age_seconds": age, "firmware_version": (row.get("last_payload") or {}).get("firmware_version"), "registered_at": row.get("created_at")})
+        return jsonify({"ok": True, "project_key": SAFE_ELEC_PROJECT_KEY, "page": page, "page_size": page_size, "total": total, "has_more": (page * page_size < total) if total is not None else (len(rows) == page_size), "filters": {"q": search, "site": site, "status": status_filter}, "devices": results}), 200
+    except requests.RequestException as exc:
+        print(f"[SAFE_ELEC] fleet inventory read failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "DEVICE_REGISTRY_READ_FAILED"}), 503
+
 @app.route("/api/jarvis/v1/auto-iot/health", methods=["GET"])
 @jarvis_api_required
 def jarvis_auto_iot_health():
@@ -1974,7 +2033,9 @@ def ota_page():
 # JARVIS SIGNED FIRMWARE DEVICE BRIDGE
 # Uses existing JARVIS_INTEGRATION_TOKEN and existing device credentials.
 # ==================================================
-SAFE_ELEC_ALLOWED_DEVICE_IDS = {"SAFE-001", "SAFE-001-BAK"}
+def _safe_elec_ota_device_authorized(device_id):
+    # Any active registered device may use normal OTA; backup bridge routes remain role-restricted.
+    return bool(device_id and _safe_elec_device_record(device_id))
 
 def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary=False):
     if not JARVIS_INTEGRATION_TOKEN or len(JARVIS_INTEGRATION_TOKEN) < 32:
@@ -2009,7 +2070,7 @@ def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary
 @device_api_required
 def jarvis_firmware_pending():
     device_id = request.args.get("device_id", "").strip()
-    if device_id not in SAFE_ELEC_ALLOWED_DEVICE_IDS:
+    if not _safe_elec_ota_device_authorized(device_id):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/pending",
@@ -2023,7 +2084,7 @@ def jarvis_firmware_pending():
 def jarvis_firmware_claim():
     data = request.get_json(silent=True) or {}
     device_id = str(data.get("device_id", "")).strip()
-    if device_id not in SAFE_ELEC_ALLOWED_DEVICE_IDS:
+    if not _safe_elec_ota_device_authorized(device_id):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/claim",
@@ -2038,7 +2099,7 @@ def jarvis_firmware_claim():
 def jarvis_firmware_status():
     data = request.get_json(silent=True) or {}
     device_id = str(data.get("device_id", "")).strip()
-    if device_id not in SAFE_ELEC_ALLOWED_DEVICE_IDS:
+    if not _safe_elec_ota_device_authorized(device_id):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/status",
@@ -2053,7 +2114,7 @@ def jarvis_firmware_status():
 @device_api_required
 def jarvis_firmware_download(update_id):
     device_id = request.args.get("device_id", "").strip()
-    if device_id not in SAFE_ELEC_ALLOWED_DEVICE_IDS or not update_id:
+    if not _safe_elec_ota_device_authorized(device_id) or not update_id:
         return jsonify({"ok": False, "error": "INVALID_FIRMWARE_DOWNLOAD_REQUEST"}), 400
     upstream, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id +
