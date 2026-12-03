@@ -13,6 +13,7 @@ import hmac
 import hashlib
 import time
 import math
+from urllib.parse import quote
 from functools import wraps
 
 # ==============================
@@ -2330,7 +2331,7 @@ def jarvis_firmware_pending():
     if not _safe_elec_ota_device_authorized(device_id):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
-        "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/pending",
+        "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + quote(device_id, safe="") + "/pending",
         device_token=request.headers.get("X-Device-Token", "")
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
@@ -2344,7 +2345,7 @@ def jarvis_firmware_claim():
     if not _safe_elec_ota_device_authorized(device_id):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
-        "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/claim",
+        "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + quote(device_id, safe="") + "/claim",
         {"update_id": data.get("update_id")},
         device_token=request.headers.get("X-Device-Token", "")
     )
@@ -2359,7 +2360,7 @@ def jarvis_firmware_status():
     if not _safe_elec_ota_device_authorized(device_id):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
-        "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/status",
+        "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + quote(device_id, safe="") + "/status",
         {"device_id": device_id, "update_id": data.get("update_id"),
          "status": data.get("status"), "message": data.get("message", "")},
         device_token=request.headers.get("X-Device-Token", "")
@@ -2374,7 +2375,7 @@ def jarvis_firmware_download(update_id):
     if not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(update_id):
         return jsonify({"ok": False, "error": "INVALID_FIRMWARE_DOWNLOAD_REQUEST"}), 400
     upstream, status, body = _jarvis_firmware_proxy(
-        "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id +
+        "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + quote(device_id, safe="") +
         "/download/" + update_id,
         device_token=request.headers.get("X-Device-Token", ""), binary=True
     )
