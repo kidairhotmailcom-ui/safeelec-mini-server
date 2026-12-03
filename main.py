@@ -336,7 +336,9 @@ def device_api_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
 
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            data = {}
 
         device_id = (
             request.args.get("device_id")
@@ -2385,9 +2387,11 @@ def jarvis_firmware_pending():
 @app.route("/api/jarvis/v1/firmware/claim", methods=["POST"])
 @device_api_required
 def jarvis_firmware_claim():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
-    if not _safe_elec_ota_device_authorized(device_id):
+    if not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + quote(device_id, safe="") + "/claim",
@@ -2400,9 +2404,11 @@ def jarvis_firmware_claim():
 @app.route("/api/jarvis/v1/firmware/status", methods=["POST"])
 @device_api_required
 def jarvis_firmware_status():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
-    if not _safe_elec_ota_device_authorized(device_id):
+    if not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + quote(device_id, safe="") + "/status",
@@ -2452,7 +2458,9 @@ def jarvis_firmware_backup_pending():
 @app.route("/api/jarvis/v1/firmware/backup/claim", methods=["POST"])
 @device_api_required
 def jarvis_firmware_backup_claim():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
     if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
@@ -2467,7 +2475,9 @@ def jarvis_firmware_backup_claim():
 @app.route("/api/jarvis/v1/firmware/backup/status", methods=["POST"])
 @device_api_required
 def jarvis_firmware_backup_status():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
     if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
