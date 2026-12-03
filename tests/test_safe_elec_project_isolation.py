@@ -208,6 +208,33 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
 
 
 
+
+    def test_backup_bridge_accepts_any_registered_master_device_id(self):
+        client = main.app.test_client()
+        with patch.dict(main.DEVICE_TOKENS, {"SAFE-MASTER-02": "device-secret"}, clear=False), \
+             patch.object(main, "_safe_elec_ota_device_authorized", return_value=True), \
+             patch.object(main, "_jarvis_firmware_proxy", return_value=(None, 200, {"ok": True})) as proxy:
+            response = client.get(
+                "/api/jarvis/v1/firmware/backup/pending",
+                query_string={"device_id": "SAFE-MASTER-02"},
+                headers={"X-Device-Token": "device-secret"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("device_id=SAFE-MASTER-02", proxy.call_args.args[1])
+
+    def test_backup_bridge_claim_accepts_any_registered_master_device_id(self):
+        client = main.app.test_client()
+        with patch.dict(main.DEVICE_TOKENS, {"SAFE-MASTER-02": "device-secret"}, clear=False), \
+             patch.object(main, "_safe_elec_ota_device_authorized", return_value=True), \
+             patch.object(main, "_jarvis_firmware_proxy", return_value=(None, 200, {"ok": True})) as proxy:
+            response = client.post(
+                "/api/jarvis/v1/firmware/backup/claim",
+                json={"device_id": "SAFE-MASTER-02", "update_id": "release_20261203"},
+                headers={"X-Device-Token": "device-secret"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(proxy.call_args.args[2]["device_id"], "SAFE-MASTER-02")
+
     def test_backup_bridge_requires_installed_master_role(self):
         with patch.object(main, "_db_enabled", return_value=True), \
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
