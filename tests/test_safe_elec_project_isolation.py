@@ -44,6 +44,54 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertNotIn("/iot_core_devices", requested_url)
         self.assertEqual(get.call_args.kwargs["params"]["limit"], "50")
 
+    def test_retired_device_is_never_reported_online_and_can_be_filtered(self):
+        rows = [{
+            "device_id": "SAFE-RETIRED", "device_name": "Retired panel",
+            "installation_status": "retired", "customer_id": "C1",
+            "site_name": "SITE-A", "province": "Udon Thani", "site_type": "main",
+            "is_online": True, "last_seen": "2026-12-03T12:00:00+07:00",
+            "last_payload": {}, "created_at": "2026-12-01T00:00:00Z",
+        }]
+        with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \\
+             patch.object(main, "_db_enabled", return_value=True), \\
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \\
+             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \\
+             patch("main.requests.get", return_value=FakeResponse(rows, {"Content-Range": "0-0/1"})) as get:
+            response = main.app.test_client().get(
+                "/api/jarvis/v1/devices?status=retired",
+                headers={"X-Jarvis-Integration-Token": "test-integration-token"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(get.call_args.kwargs["params"]["installation_status"], "eq.retired")
+        device = response.get_json()["devices"][0]
+        self.assertEqual(device["status"], "retired")
+        self.assertEqual(device["installation_status"], "retired")
+
+    def test_ota_authorization_requires_active_credential_and_installed_registry_row(self):
+        registry = FakeResponse([{"device_id": "SAFE-DEVICE", "installation_status": "installed"}])
+        with patch.object(main, "_db_enabled", return_value=True), \\
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \\
+             patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-DEVICE"}), \\
+             patch("main.requests.get", return_value=registry) as get:
+            self.assertTrue(main._safe_elec_ota_device_authorized("SAFE-DEVICE"))
+        self.assertEqual(get.call_args.kwargs["params"]["installation_status"], "eq.installed")
+
+    def test_ota_authorization_fails_closed_for_retired_or_unregistered_device(self):
+        with patch.object(main, "_db_enabled", return_value=True), \\
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \\
+             patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-DEVICE"}), \\
+             patch("main.requests.get", return_value=FakeResponse([])):
+            self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-DEVICE"))
+
+    def test_ota_authorization_fails_closed_when_registry_read_fails(self):
+        import requests
+        with patch.object(main, "_db_enabled", return_value=True), \\
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \\
+             patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-DEVICE"}), \\
+             patch("main.requests.get", side_effect=requests.Timeout("timeout")):
+            self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-DEVICE"))
+
     def test_registry_read_is_scoped_to_active_safe_elec_project(self):
         rows = [{
             "device_id": "SAFE-PROJECT-DEVICE",
