@@ -133,7 +133,7 @@ create unique index if not exists safe_elec_devices_project_device_uidx
 
 -- Enforce project/device consistency in every telemetry row and optional IoT mapping.
 -- Existing mismatches abort the migration; they are never silently reassigned.
-do $
+do $$
 begin
   if exists (
     select 1
@@ -154,7 +154,7 @@ begin
   ) then
     raise exception 'SAFE_ELEC_IOT_MAPPING_PROJECT_DEVICE_MISMATCH';
   end if;
-end $;
+end $$;
 
 alter table public.safe_elec_telemetry
   drop constraint if exists safe_elec_telemetry_project_device_fkey;
