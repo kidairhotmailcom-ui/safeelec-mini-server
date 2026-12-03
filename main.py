@@ -1301,7 +1301,7 @@ def jarvis_device_fleet():
                     status = "online" if age < CONFIG["STANDARD"]["OFFLINE_SEC"] else "offline"
                 except (TypeError, ValueError): status = "unknown"
             results.append({"device_id": row.get("device_id"), "device_name": row.get("device_name") or row.get("device_id"), "customer_id": row.get("customer_id"), "site_name": row.get("site_name"), "province": row.get("province"), "device_type": row.get("site_type"), "installation_status": row.get("installation_status"), "status": status, "last_seen": last_seen, "telemetry_age_seconds": age, "firmware_version": (row.get("last_payload") or {}).get("firmware_version"), "registered_at": row.get("created_at")})
-        return jsonify({"ok": True, "project_key": SAFE_ELEC_PROJECT_KEY, "page": page, "page_size": page_size, "total": total, "has_more": (page * page_size < total) if total is not None else (len(rows) == page_size), "filters": {"q": search, "site": site, "status": status_filter}, "devices": results}), 200
+        return jsonify({"ok": True, "project_id": project_id, "project_key": SAFE_ELEC_PROJECT_KEY, "page": page, "page_size": page_size, "total": total, "has_more": (page * page_size < total) if total is not None else (len(rows) == page_size), "filters": {"q": search, "site": site, "status": status_filter}, "devices": results}), 200
     except requests.RequestException as exc:
         print(f"[SAFE_ELEC] fleet inventory read failed: {type(exc).__name__}")
         return jsonify({"ok": False, "error": "DEVICE_REGISTRY_READ_FAILED"}), 503
@@ -1452,6 +1452,10 @@ def update_device_name(device_id):
         return jsonify({"ok": False, "error": "DEVICE_NAME_REQUIRED"}), 400
     if not _db_enabled():
         return jsonify({"ok": False, "error": "DEVICE_REGISTRY_UNAVAILABLE"}), 503
+    # SAFE-ELEC owns a dedicated registry. Require its active project before
+    # any name mutation; do not route this write through the AUTO IoT registry.
+    if not _safe_elec_project_id():
+        return jsonify({"ok": False, "error": "SAFE_ELEC_PROJECT_UNAVAILABLE"}), 503
     try:
         check = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers=_db_headers(), params={"device_id": "eq." + device_id, "select": "device_id", "limit": "1"}, timeout=8)
         check.raise_for_status()
