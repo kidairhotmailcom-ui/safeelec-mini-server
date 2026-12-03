@@ -198,7 +198,8 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
                         "last_seen": main.datetime.now(), "is_online": True})
         with patch.object(main, "devices", [retired, waiting]), \
              patch.object(main, "_safe_elec_registry_available", True), \
-             patch.object(main, "sync_safe_elec_device_registry"):
+             patch.object(main, "sync_safe_elec_device_registry"), \
+             patch.object(main, "trigger_alert"):
             main.update_online()
         self.assertFalse(retired["is_online"])
         self.assertEqual(retired["status_summary"], "retired")
@@ -248,7 +249,7 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
                 headers={"X-Device-Token": "device-secret"},
             )
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.get_json()["error"], "DEVICE_NOT_AUTHORIZED_IN_REGISTRY")
+        self.assertEqual(response.get_json()["error"], "DEVICE_NOT_INSTALLED")
 
 
 
@@ -261,7 +262,8 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch.object(main, "_safe_elec_device_record", return_value={
                  "device_id": "SAFE-A", "installation_status": "installed"
              }), \
-             patch("main.persist_safe_elec_telemetry", return_value=True) as persist:
+             patch("main.persist_safe_elec_telemetry", return_value=True) as persist, \
+             patch.object(main, "trigger_alert"):
             response = main.app.test_client().post(
                 "/api/data",
                 json={"device_id": "SAFE-A", "id": "SAFE-B", "temp": 27.5},
@@ -294,7 +296,8 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
                        "last_seen": main.datetime.now(), "is_online": True})
         with patch.object(main, "devices", [device]), \
              patch.object(main, "_safe_elec_registry_available", False), \
-             patch.object(main, "sync_safe_elec_device_registry"):
+             patch.object(main, "sync_safe_elec_device_registry"), \
+             patch.object(main, "trigger_alert"):
             main.update_online()
         self.assertFalse(device["is_online"])
         self.assertEqual(device["status_summary"], "unavailable")
