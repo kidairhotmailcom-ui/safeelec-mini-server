@@ -1067,8 +1067,10 @@ def _summarize_iot_core_device_pairs(device_rows):
 
         if ambiguous_peer:
             status = "incomplete_or_mismatched"
-        elif not peer_key or not peer:
-            status = "master_only" if not peer_key else "incomplete_or_mismatched"
+        elif not peer:
+            # A configured peer key with no registered device is still a
+            # master-only/pre-hardware state, not a mismatched live pairing.
+            status = "master_only"
         elif peer.get("role") != "BACKUP" or (
             str(peer.get("partner_device_key") or "") not in ("", master_key)
         ) or (
