@@ -2638,7 +2638,7 @@ def jarvis_firmware_backup_pending():
     if not _safe_elec_ota_device_authorized(device_id, required_site_type="main"):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
-        "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/pending?device_id=" + quote(device_id, safe="") + "",
+        "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/pending?device_id=" + quote(device_id, safe=""),
         device_token=request.headers.get("X-Device-Token", "")
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
