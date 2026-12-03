@@ -41,6 +41,13 @@ create index if not exists safe_elec_devices_created_id_idx
   on public.safe_elec_devices (created_at, device_id);
 
 
+-- Keep all SAFE-ELEC registry and telemetry tables private to the server.
+alter table public.safe_elec_projects enable row level security;
+alter table public.safe_elec_devices enable row level security;
+alter table public.safe_elec_device_credentials enable row level security;
+alter table public.safe_elec_iot_core_mappings enable row level security;
+alter table public.safe_elec_telemetry enable row level security;
+
 -- These tables are accessed only by the trusted server using service_role.
 -- RLS remains enabled; remove broad API-role table grants as defense in depth.
 revoke all on table public.safe_elec_projects,
@@ -87,6 +94,17 @@ begin
       having count(distinct safe_elec_project_id) = 1
     ) m
    where d.device_id = m.device_id and d.project_id is null;
+
+  -- Never attach a native device to an inactive project.
+  if exists (
+    select 1
+      from public.safe_elec_devices d
+      left join public.safe_elec_projects p
+        on p.id = d.project_id and p.status = 'active'
+     where d.project_id is not null and p.id is null
+  ) then
+    raise exception 'SAFE_ELEC_DEVICE_PROJECT_NOT_ACTIVE';
+  end if;
 
   -- Unmapped legacy devices can be assigned only when exactly one active
   -- SAFE-ELEC project exists. Never guess in a multi-project installation.
