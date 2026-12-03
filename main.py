@@ -1644,14 +1644,20 @@ def receive():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_TELEMETRY_PAYLOAD"}), 400
+    # Bind the target device to the exact identity authenticated by the decorator.
+    # Aliases such as "id"/"esp_id" in telemetry must never redirect a valid token
+    # from one device to another device's registry row.
+    authenticated_device_id = request.args.get("device_id") or data.get("device_id", "")
+    if not isinstance(authenticated_device_id, str) or not authenticated_device_id.strip():
+        return jsonify({"ok": False, "error": "DEVICE_ID_REQUIRED"}), 400
+    dev_id = authenticated_device_id.strip()
     raw = {}
     for key, value in data.items():
         key_low = str(key).lower().strip()
-        raw[FIELD_MAP.get(key_low, key_low)] = value
-    dev_id = raw.get("device_id", "")
-    if not isinstance(dev_id, str) or not dev_id.strip():
-        return jsonify({"ok": False, "error": "DEVICE_ID_REQUIRED"}), 400
-    dev_id = dev_id.strip()
+        field = FIELD_MAP.get(key_low, key_low)
+        if field == "device_id":
+            continue
+        raw[field] = value
     if not _safe_elec_device_record(dev_id):
         return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
     device = next((item for item in devices if item.get("device_id") == dev_id), None)
