@@ -45,8 +45,26 @@ create or replace function public.provision_safe_elec_device_credential(p_projec
 returns table(device_key text,role text) language plpgsql security definer set search_path=public as $$
 declare v_site_type text; v_role text;
 begin
- if p_project_key <> 'safe-elec-v4-2' or p_device_key is null or btrim(p_device_key) = ''
- or p_expected_role not in ('master','backup','standalone') or p_token_hash !~ '^[0-9a-f]{64}$' then
+ if p_project_key is null or btrim(p_project_key) = ''
+ or p_device_key is null or btrim(p_device_key) = ''
+ or p_expected_role not in ('master','backup','standalone') or p_token_hash !~ '^[0-9a-f]{64}
+   raise exception 'INVALID_SAFE_ELEC_CREDENTIAL_REQUEST';
+ end if;
+ if not exists(select 1 from public.safe_elec_projects where project_key=p_project_key and status='active') then
+   raise exception 'SAFE_ELEC_PROJECT_NOT_ACTIVE';
+ end if;
+ select site_type into v_site_type from public.safe_elec_devices where device_id=p_device_key;
+ if not found then raise exception 'SAFE_ELEC_DEVICE_NOT_REGISTERED'; end if;
+ v_role := case when v_site_type='main' then 'master' when v_site_type='backup' then 'backup' else 'standalone' end;
+ if v_role <> p_expected_role then raise exception 'SAFE_ELEC_DEVICE_ROLE_MISMATCH'; end if;
+ insert into public.safe_elec_device_credentials(device_id,token_hash,is_active,rotated_at,updated_at)
+ values(p_device_key,p_token_hash,true,now(),now())
+ on conflict(device_id) do update set token_hash=excluded.token_hash,is_active=true,rotated_at=now(),updated_at=now();
+ return query select p_device_key,v_role;
+end; $$;
+revoke all on function public.provision_safe_elec_device_credential(text,text,text,text) from public,anon,authenticated;
+grant execute on function public.provision_safe_elec_device_credential(text,text,text,text) to service_role;
+ then
    raise exception 'INVALID_SAFE_ELEC_CREDENTIAL_REQUEST';
  end if;
  if not exists(select 1 from public.safe_elec_projects where project_key=p_project_key and status='active') then
