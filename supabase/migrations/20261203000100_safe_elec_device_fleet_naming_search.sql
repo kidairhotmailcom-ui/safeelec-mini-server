@@ -50,17 +50,35 @@ alter table public.safe_elec_telemetry enable row level security;
 
 -- These tables are accessed only by the trusted server using service_role.
 -- RLS remains enabled; remove broad API-role table grants as defense in depth.
-revoke all on table public.safe_elec_projects,
+revoke all on table
+  public.safe_elec_projects,
   public.safe_elec_devices,
   public.safe_elec_device_credentials,
   public.safe_elec_iot_core_mappings,
-  public.safe_elec_telemetry
+  public.safe_elec_telemetry,
+  public.safe_elec_commands,
+  public.safe_elec_events,
+  public.safe_elec_firmware_authorizations,
+  public.safe_elec_firmware_entitlements,
+  public.safe_elec_firmware_events,
+  public.safe_elec_ota_status,
+  public.safe_elec_readings,
+  public.safe_elec_relay_states
 from public, anon, authenticated;
-grant all on table public.safe_elec_projects,
+grant all on table
+  public.safe_elec_projects,
   public.safe_elec_devices,
   public.safe_elec_device_credentials,
   public.safe_elec_iot_core_mappings,
-  public.safe_elec_telemetry
+  public.safe_elec_telemetry,
+  public.safe_elec_commands,
+  public.safe_elec_events,
+  public.safe_elec_firmware_authorizations,
+  public.safe_elec_firmware_entitlements,
+  public.safe_elec_firmware_events,
+  public.safe_elec_ota_status,
+  public.safe_elec_readings,
+  public.safe_elec_relay_states
 to service_role;
 
 -- SAFE-ELEC owns the device registry. IoT Core mappings are optional bridges.
