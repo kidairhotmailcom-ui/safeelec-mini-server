@@ -2181,8 +2181,9 @@ def set_command():
     dev_id = data.get("device_id")
     zone = data.get("zone")
     state = data.get("state")
-    if not isinstance(dev_id, str) or not _safe_elec_device_record(dev_id):
-        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
+    record = _safe_elec_device_record(dev_id) if isinstance(dev_id, str) else None
+    if not record or record.get("installation_status") != "installed":
+        return jsonify({"ok": False, "error": "DEVICE_NOT_INSTALLED"}), 403
     if zone not in ("z1", "z2", "z3", "z4", "z5", "z6") or not isinstance(state, bool):
         return jsonify({"ok": False, "error": "INVALID_COMMAND"}), 400
     if dev_id in relay_state and zone in relay_state[dev_id]:
@@ -2196,9 +2197,9 @@ def set_command():
 def get_command():
     import hashlib, json
     dev_id = request.args.get("device_id", "").strip()
-    known_device = bool(dev_id and _safe_elec_device_record(dev_id))
-    if not known_device:
-        return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    record = _safe_elec_device_record(dev_id) if dev_id else None
+    if not record or record.get("installation_status") != "installed":
+        return jsonify({"ok": False, "error": "DEVICE_NOT_INSTALLED"}), 403
     s = relay_state.get(dev_id)
     if s is None:
         return jsonify({"ok": False, "error": "COMMAND_STATE_NOT_FOUND"}), 404
@@ -2221,8 +2222,9 @@ def get_device_command():
     import hashlib
 
     dev_id = request.args.get("device_id", "").strip()
-    if not _safe_elec_device_record(dev_id):
-        return jsonify({"ok": False, "error": "DEVICE_NOT_AUTHORIZED_IN_REGISTRY"}), 403
+    record = _safe_elec_device_record(dev_id)
+    if not record or record.get("installation_status") != "installed":
+        return jsonify({"ok": False, "error": "DEVICE_NOT_INSTALLED"}), 403
     s = relay_state.get(dev_id)
 
     if s is None:
