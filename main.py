@@ -66,7 +66,8 @@ def _safe_elec_device_record(device_key):
             timeout=8,
         )
         registry.raise_for_status()
-        if not registry.json():
+        registry_rows = registry.json()
+        if not registry_rows or registry_rows[0].get("installation_status") == "retired":
             return None
         res = requests.get(
             f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",
@@ -181,7 +182,7 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
                 "quality":{"transport":"https","auth":"device_token"}},timeout=8)
         res.raise_for_status()
         res=requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-          params={"device_id":f"eq.{device_key}"},
+          params={"device_id":f"eq.{device_key}","project_id":f"eq.{project_id}"},
           json={"is_online":True,"installation_status":"installed","last_seen":timestamp,"last_payload":payload,"updated_at":timestamp},timeout=8)
         res.raise_for_status(); return True
     except Exception as exc:
@@ -1514,11 +1515,11 @@ def update_device_name(device_id):
     if not _safe_elec_project_id():
         return jsonify({"ok": False, "error": "SAFE_ELEC_PROJECT_UNAVAILABLE"}), 503
     try:
-        check = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers=_db_headers(), params={"device_id": "eq." + device_id, "select": "device_id", "limit": "1"}, timeout=8)
+        check = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers=_db_headers(), params={"device_id": "eq." + device_id, "project_id": "eq." + _safe_elec_project_id(), "select": "device_id", "limit": "1"}, timeout=8)
         check.raise_for_status()
         if not check.json():
             return jsonify({"ok": False, "error": "DEVICE_NOT_REGISTERED"}), 404
-        updated = requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers={**_db_headers(), "Prefer": "return=representation"}, params={"device_id": "eq." + device_id}, json={"device_name": device_name, "updated_at": datetime.now().astimezone().isoformat()}, timeout=8)
+        updated = requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers={**_db_headers(), "Prefer": "return=representation"}, params={"device_id": "eq." + device_id, "project_id": "eq." + _safe_elec_project_id()}, json={"device_name": device_name, "updated_at": datetime.now().astimezone().isoformat()}, timeout=8)
         updated.raise_for_status()
         return jsonify({"ok": True, "device_id": device_id, "device_name": device_name}), 200
     except requests.RequestException as exc:
