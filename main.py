@@ -1105,8 +1105,8 @@ def check_login():
     if request.path == "/api/data" and request.method == "POST":
         return
 
-    # ESP32 ดึงการตั้งค่าและสถานะคำสั่งแบบอ่านอย่างเดียว
-    # firmware ปัจจุบันยังไม่ได้แนบ X-Device-Token ใน GET ทั้งสอง endpoint
+    # ESP32 read-only config/command routes bypass browser-session login;
+    # device_api_required still enforces the per-device token on these endpoints.
     if request.path in ["/api/config", "/api/command"] and request.method == "GET":
         return
 
