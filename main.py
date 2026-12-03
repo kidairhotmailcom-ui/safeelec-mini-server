@@ -1210,29 +1210,36 @@ def jarvis_integration_health():
     project_id = _safe_elec_project_id() if _db_enabled() else None
     device_rows = []
     for dev in devices:
+        telemetry_current = (
+            _safe_elec_registry_available
+            and dev.get("installation_status") == "installed"
+            and bool(dev.get("is_online"))
+        )
         device_rows.append({
             "device_id": dev.get("device_id"),
             "role": dev.get("role"),
             "is_online": bool(dev.get("is_online")),
             "status": dev.get("status_summary"),
-            "alert_level": dev.get("alert_level"),
+            "installation_status": dev.get("installation_status"),
+            "device_name": dev.get("device_name"),
+            "alert_level": dev.get("alert_level") if telemetry_current else "normal",
             "last_seen": dev["last_seen"].astimezone().isoformat() if dev.get("last_seen") else None,
             "last_updated": dev.get("last_updated"),
-            "backup_active": bool(dev.get("backup_active")),
-            "partner_online": bool(dev.get("partner_online")),
-            "fault_list": list(dev.get("fault_list") or []),
-            "current_temp": dev.get("current_temp"),
-            "humidity": dev.get("humidity"),
-            "v_l1_l2": dev.get("v_l1_l2"),
-            "v_l2_l3": dev.get("v_l2_l3"),
-            "v_l3_l1": dev.get("v_l3_l1"),
-            "a_l1": dev.get("a_l1"),
-            "a_l2": dev.get("a_l2"),
-            "a_l3": dev.get("a_l3"),
-            "power_kw": dev.get("power_kw"),
-            "relay_state": dev.get("relay_state"),
-            "safety_lock": dev.get("safety_lock"),
-            "firmware_version": dev.get("firmware_version"),
+            "backup_active": bool(dev.get("backup_active")) if telemetry_current else None,
+            "partner_online": bool(dev.get("partner_online")) if telemetry_current else None,
+            "fault_list": list(dev.get("fault_list") or []) if telemetry_current else [],
+            "current_temp": dev.get("current_temp") if telemetry_current else None,
+            "humidity": dev.get("humidity") if telemetry_current else None,
+            "v_l1_l2": dev.get("v_l1_l2") if telemetry_current else None,
+            "v_l2_l3": dev.get("v_l2_l3") if telemetry_current else None,
+            "v_l3_l1": dev.get("v_l3_l1") if telemetry_current else None,
+            "a_l1": dev.get("a_l1") if telemetry_current else None,
+            "a_l2": dev.get("a_l2") if telemetry_current else None,
+            "a_l3": dev.get("a_l3") if telemetry_current else None,
+            "power_kw": dev.get("power_kw") if telemetry_current else None,
+            "relay_state": dev.get("relay_state") if telemetry_current else None,
+            "safety_lock": dev.get("safety_lock") if telemetry_current else None,
+            "firmware_version": dev.get("firmware_version") if telemetry_current else None,
         })
     return jsonify({
         "ok": True,
