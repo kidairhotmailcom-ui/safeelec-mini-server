@@ -1404,28 +1404,40 @@ def jarvis_device_fleet():
         page_size = max(1, min(int(request.args.get("page_size", "50")), 200))
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "INVALID_PAGINATION"}), 400
-    search = str(request.args.get("q", "")).strip()[:100]
-    site = str(request.args.get("site", "")).strip()[:100]
+    def safe_filter(value):
+        # Keep Unicode letters/digits (including Thai) while excluding PostgREST filter syntax.
+        return "".join(ch for ch in value if ch.isalnum() or ch in " _-")[:100].strip()
+
+    search = safe_filter(str(request.args.get("q", "")))
+    site = safe_filter(str(request.args.get("site", "")))
     status_filter = str(request.args.get("status", "")).strip().lower()
     if status_filter not in ("", "online", "offline", "awaiting_installation", "retired"):
         return jsonify({"ok": False, "error": "INVALID_STATUS_FILTER"}), 400
     params = {"project_id": f"eq.{project_id}", "select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
+    and_filters = []
     if search:
-        escaped = search.replace(",", "").replace("*", "")
-        params["or"] = "(device_id.ilike.*" + escaped + "*,device_name.ilike.*" + escaped + "*)"
+        and_filters.append("or(device_id.ilike.*" + search + "*,device_name.ilike.*" + search + "*)")
     if site:
-        params["site_name"] = "ilike.*" + site.replace("*", "") + "*"
+        params["site_name"] = "ilike.*" + site + "*"
+    now = datetime.now().astimezone()
+    cutoff = datetime.fromtimestamp(now.timestamp() - CONFIG["STANDARD"]["OFFLINE_SEC"]).astimezone().isoformat()
+    now_iso = now.isoformat()
     if status_filter in ("awaiting_installation", "retired"):
         params["installation_status"] = "eq." + status_filter
-    elif status_filter in ("online", "offline"):
+    elif status_filter == "online":
         params["installation_status"] = "eq.installed"
-        cutoff = datetime.now().astimezone().timestamp() - CONFIG["STANDARD"]["OFFLINE_SEC"]
-        op = "gte." if status_filter == "online" else "lt."
-        params["last_seen"] = op + datetime.fromtimestamp(cutoff).astimezone().isoformat()
+        and_filters.append("and(last_seen.gte." + cutoff + ",last_seen.lte." + now_iso + ")")
+    elif status_filter == "offline":
+        params["installation_status"] = "eq.installed"
+        and_filters.append("or(last_seen.is.null,last_seen.lt." + cutoff + ",last_seen.gt." + now_iso + ")")
+    if and_filters:
+        params["and"] = "(" + ",".join(and_filters) + ")"
     try:
         response = requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers={**_db_headers(), "Prefer": "count=exact"}, params=params, timeout=12)
         response.raise_for_status()
         rows = response.json()
+        if not isinstance(rows, list):
+            raise ValueError("SAFE_ELEC_FLEET_INVALID_RESPONSE")
         content_range = response.headers.get("Content-Range", "")
         total = None
         if "/" in content_range:
@@ -1442,8 +1454,8 @@ def jarvis_device_fleet():
                 try:
                     seen = datetime.fromisoformat(str(last_seen).replace("Z", "+00:00"))
                     if seen.tzinfo is None: seen = seen.astimezone()
-                    age = max(0, round((now - seen.astimezone()).total_seconds(), 1))
-                    status = "online" if age < CONFIG["STANDARD"]["OFFLINE_SEC"] else "offline"
+                    age = round((now - seen.astimezone()).total_seconds(), 1)
+                    status = "online" if 0 <= age < CONFIG["STANDARD"]["OFFLINE_SEC"] else "offline"
                 except (TypeError, ValueError): status = "unknown"
             results.append({"device_id": row.get("device_id"), "device_name": row.get("device_name") or row.get("device_id"), "customer_id": row.get("customer_id"), "site_name": row.get("site_name"), "province": row.get("province"), "device_type": row.get("site_type"), "installation_status": row.get("installation_status"), "status": status, "last_seen": last_seen, "telemetry_age_seconds": age, "firmware_version": (row.get("last_payload") or {}).get("firmware_version"), "registered_at": row.get("created_at")})
         return jsonify({"ok": True, "project_id": project_id, "project_key": SAFE_ELEC_PROJECT_KEY, "page": page, "page_size": page_size, "total": total, "has_more": (page * page_size < total) if total is not None else (len(rows) == page_size), "filters": {"q": search, "site": site, "status": status_filter}, "devices": results}), 200
