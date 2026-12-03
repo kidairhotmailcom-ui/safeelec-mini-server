@@ -413,6 +413,12 @@ USER_DB = {
     "cust0004": {"password": os.environ.get("SAFE_ELEC_CUST0004_PASSWORD", ""), "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
 }
 
+# Per-process login throttling; never trust forwarded IP headers from clients.
+_LOGIN_FAILURES = {}
+_LOGIN_WINDOW_SECONDS = 300
+_LOGIN_MAX_FAILURES = 5
+
+
 CONFIG = {
     "SYSTEM_NAME": "SAFE-ELEC Smart Energy System",
     "VERSION": "3.0.0-FULL-DEPLOY",
@@ -1934,14 +1940,25 @@ button:active { transform: scale(0.97); }
 """, err=err)
 @app.route("/do_login", methods=["POST"])
 def do_login():
-    username = request.form.get("username", "").strip()
+    username = request.form.get("username", "").strip()[:128]
     password = request.form.get("password", "")
+    now = time.monotonic()
+    key = (request.remote_addr or "unknown", username)
+    attempts = _LOGIN_FAILURES.get(key, [])
+    attempts = [stamp for stamp in attempts if now - stamp < _LOGIN_WINDOW_SECONDS]
+    if len(attempts) >= _LOGIN_MAX_FAILURES:
+        return jsonify({"ok": False, "error": "LOGIN_RATE_LIMITED",
+                        "retry_after_seconds": max(1, int(_LOGIN_WINDOW_SECONDS - (now - attempts[0])))}), 429
     configured_password = USER_DB.get(username, {}).get("password", "")
     if configured_password and hmac.compare_digest(configured_password.encode("utf-8"), password.encode("utf-8")):
+        _LOGIN_FAILURES.pop(key, None)
+        session.clear()
         session["username"] = username
         session["cust_id"] = USER_DB[username]["customer_id"]
         session["name"] = USER_DB[username]["name"]
         return redirect("/dashboard")
+    attempts.append(now)
+    _LOGIN_FAILURES[key] = attempts
     return redirect("/login?err=ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
 
 @app.route("/logout")
