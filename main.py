@@ -1631,7 +1631,9 @@ def update_device_name(device_id):
         return jsonify({"ok": False, "error": "AUTHENTICATION_REQUIRED"}), 401
     if session.get("cust_id") != "ALL":
         return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_DEVICE_NAME_REQUEST"}), 400
     device_id = str(device_id).strip()[:128]
     device_name = str(data.get("device_name", "")).strip()[:120]
     if not device_name:
