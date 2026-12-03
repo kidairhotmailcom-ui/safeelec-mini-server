@@ -158,9 +158,11 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(params["device_id"], "eq.SAFE-DEVICE")
         self.assertEqual(post_request.call_args.kwargs["json"]["project_id"], "safe-project-42")
 
-    def test_registry_status_update_is_scoped_to_mapped_device(self):
+    def test_registry_status_update_is_scoped_to_native_project_device(self):
         rows = [{
             "device_id": "SAFE-PROJECT-DEVICE",
+            "device_name": "Native SAFE-ELEC device",
+            "installation_status": "installed",
             "customer_id": "CUSTOMER-1",
             "site_name": "Project device",
             "province": "Udon Thani",
@@ -175,16 +177,16 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
              patch.object(main, "_safe_elec_registry_last_sync", 0), \
              patch.object(main, "devices", []), \
-             patch("main.requests.get", side_effect=[
-                 FakeResponse([{"device_id": "SAFE-PROJECT-DEVICE"}]),
-                 FakeResponse(rows),
-             ]), \
+             patch("main.requests.get", return_value=FakeResponse(rows)) as get_request, \
              patch("main.requests.patch", return_value=patch_response) as patch_request:
             main.sync_safe_elec_device_registry()
 
+        self.assertEqual(get_request.call_count, 1)
+        self.assertEqual(get_request.call_args.kwargs["params"]["project_id"], "eq.safe-project-42")
         self.assertEqual(patch_request.call_count, 1)
         params = patch_request.call_args.kwargs["params"]
         self.assertEqual(params["device_id"], "eq.SAFE-PROJECT-DEVICE")
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
 
 
 if __name__ == "__main__":
