@@ -5,8 +5,9 @@ import main
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, headers=None):
         self.payload = payload
+        self.headers = headers or {}
 
     def raise_for_status(self):
         return None
@@ -16,6 +17,33 @@ class FakeResponse:
 
 
 class SafeElecProjectIsolationTests(unittest.TestCase):
+    def test_jarvis_fleet_reports_native_safe_elec_project_and_reads_only_its_registry(self):
+        rows = [{
+            "device_id": "SAFE-A", "device_name": "Main panel",
+            "installation_status": "awaiting_installation", "customer_id": "C1",
+            "site_name": "SITE-A", "province": "Udon Thani", "site_type": "main",
+            "is_online": False, "last_seen": None, "last_payload": {}, "created_at": "2026-12-03T00:00:00Z",
+        }]
+        with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \\
+             patch.object(main, "_db_enabled", return_value=True), \\
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \\
+             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \\
+             patch("main.requests.get", return_value=FakeResponse(rows, {"Content-Range": "0-0/1"})) as get:
+            response = main.app.test_client().get(
+                "/api/jarvis/v1/devices",
+                headers={"X-Jarvis-Integration-Token": "test-integration-token"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["project_id"], "safe-project-42")
+        self.assertEqual(body["project_key"], main.SAFE_ELEC_PROJECT_KEY)
+        self.assertEqual(body["devices"][0]["device_id"], "SAFE-A")
+        requested_url = get.call_args.args[0]
+        self.assertIn("/safe_elec_devices", requested_url)
+        self.assertNotIn("/iot_core_devices", requested_url)
+        self.assertEqual(get.call_args.kwargs["params"]["limit"], "50")
+
     def test_registry_read_is_scoped_to_active_safe_elec_project(self):
         rows = [{
             "device_id": "SAFE-PROJECT-DEVICE",
