@@ -14,7 +14,7 @@ import hashlib
 import time
 import math
 import unicodedata
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from functools import wraps
 
 # ==============================
@@ -421,8 +421,30 @@ def _safe_elec_owner_session_required():
 
 
 app = Flask(__name__)
-# Never ship a predictable Flask signing key. Production must set a stable SECRET_KEY.
-app.secret_key = os.environ.get("SECRET_KEY", "").strip() or os.urandom(32)
+def _safe_elec_configured_secret(value):
+    secret = value.strip() if isinstance(value, str) else ""
+    return secret if len(secret) >= 32 else ""
+
+
+def _safe_elec_valid_origin(value):
+    if not isinstance(value, str) or not value or value == "null" or "*" in value:
+        return False
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in ("https", "http") or not parsed.hostname:
+            return False
+        if parsed.username or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+            return False
+        if parsed.scheme == "http" and parsed.hostname.lower() not in ("localhost", "127.0.0.1", "::1"):
+            return False
+        return True
+    except ValueError:
+        return False
+
+
+# Never ship a predictable Flask signing key. A configured key must be at least 32 chars.
+app = Flask(__name__)
+app.secret_key = _safe_elec_configured_secret(os.environ.get("SECRET_KEY", "")) or os.urandom(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
@@ -430,9 +452,10 @@ app.config.update(
 )
 _safe_elec_allowed_origins = [
     origin.strip().rstrip("/") for origin in os.environ.get("SAFE_ELEC_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip() and origin.strip().lower() != "null" and "*" not in origin and not origin.strip().startswith("^")
+    if _safe_elec_valid_origin(origin.strip())
 ]
 CORS(app, origins=_safe_elec_allowed_origins, supports_credentials=True)
+
 
 def _safe_elec_configured_password(variable_name):
     password = os.environ.get(variable_name, "")
