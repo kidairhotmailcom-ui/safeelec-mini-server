@@ -1204,8 +1204,9 @@ def jarvis_device_fleet():
     if site:
         params["site_name"] = "ilike.*" + site.replace("*", "") + "*"
     if status_filter == "awaiting_installation":
-        params["last_seen"] = "is.null"
+        params["installation_status"] = "eq.awaiting_installation"
     elif status_filter in ("online", "offline"):
+        params["installation_status"] = "eq.installed"
         cutoff = datetime.now().astimezone().timestamp() - CONFIG["STANDARD"]["OFFLINE_SEC"]
         op = "gte." if status_filter == "online" else "lt."
         params["last_seen"] = op + datetime.fromtimestamp(cutoff).astimezone().isoformat()
