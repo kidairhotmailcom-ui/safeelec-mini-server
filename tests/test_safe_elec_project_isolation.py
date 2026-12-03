@@ -101,6 +101,18 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
             self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-OTHER-PROJECT"))
         get.assert_not_called()
 
+
+    def test_retired_and_unverified_devices_do_not_trigger_offline_alarms(self):
+        for installation, summary in (("retired", "retired"), ("awaiting_installation", "awaiting_installation"), ("installed", "unavailable")):
+            device = main.copy.deepcopy(main.TEMPLATE)
+            device.update({"device_id": "SAFE-NONLIVE", "installation_status": installation,
+                           "status_summary": summary, "is_online": False})
+            with patch.object(main, "trigger_alert") as alert:
+                main.check_all(device)
+            alert.assert_not_called()
+            self.assertEqual(device["status_summary"], summary)
+            self.assertEqual(device["alert_level"], "normal")
+
     def test_registry_sync_paginates_and_replaces_stale_inventory(self):
         first_page = [{
             "device_id": f"SAFE-{i:04d}", "device_name": f"Panel {i}",
