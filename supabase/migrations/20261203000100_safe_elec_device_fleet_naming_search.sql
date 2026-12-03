@@ -41,6 +41,21 @@ create index if not exists safe_elec_devices_created_id_idx
   on public.safe_elec_devices (created_at, device_id);
 
 
+-- These tables are accessed only by the trusted server using service_role.
+-- RLS remains enabled; remove broad API-role table grants as defense in depth.
+revoke all on table public.safe_elec_projects,
+  public.safe_elec_devices,
+  public.safe_elec_device_credentials,
+  public.safe_elec_iot_core_mappings,
+  public.safe_elec_telemetry
+from public, anon, authenticated;
+grant all on table public.safe_elec_projects,
+  public.safe_elec_devices,
+  public.safe_elec_device_credentials,
+  public.safe_elec_iot_core_mappings,
+  public.safe_elec_telemetry
+to service_role;
+
 -- SAFE-ELEC owns the device registry. IoT Core mappings are optional bridges.
 alter table public.safe_elec_devices add column if not exists project_id uuid;
 
