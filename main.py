@@ -2635,10 +2635,10 @@ def jarvis_firmware_download(update_id):
 @device_api_required
 def jarvis_firmware_backup_pending():
     device_id = request.args.get("device_id", "").strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main"):
+    if not _safe_elec_ota_device_authorized(device_id, required_site_type="main"):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
-        "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/pending?device_id=SAFE-001",
+        "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/pending?device_id=" + quote(device_id, safe="") + "",
         device_token=request.headers.get("X-Device-Token", "")
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
@@ -2651,7 +2651,7 @@ def jarvis_firmware_backup_claim():
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(data.get("update_id")):
+    if not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/claim",
@@ -2668,7 +2668,7 @@ def jarvis_firmware_backup_status():
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_FIRMWARE_REQUEST"}), 400
     device_id = str(data.get("device_id", "")).strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(data.get("update_id")):
+    if not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/status",
@@ -2683,11 +2683,11 @@ def jarvis_firmware_backup_status():
 @device_api_required
 def jarvis_firmware_backup_download(update_id):
     device_id = request.args.get("device_id", "").strip()
-    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(update_id):
+    if not _safe_elec_ota_device_authorized(device_id, required_site_type="main") or not _safe_elec_valid_update_id(update_id):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     upstream, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/download/" +
-        update_id + "?device_id=SAFE-001",
+        update_id + "?device_id=" + quote(device_id, safe=""),
         device_token=request.headers.get("X-Device-Token", ""), binary=True
     )
     if status != 200 or upstream is None:
