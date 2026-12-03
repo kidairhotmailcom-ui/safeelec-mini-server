@@ -51,6 +51,16 @@ begin
   select count(*) into v_active_projects
     from public.safe_elec_projects where status = 'active';
 
+  -- Abort on any device mapped to more than one SAFE-ELEC project.
+  if exists (
+    select 1 from public.safe_elec_iot_core_mappings
+     where mapping_status = 'active'
+     group by device_id
+    having count(distinct safe_elec_project_id) > 1
+  ) then
+    raise exception 'SAFE_ELEC_DEVICE_HAS_AMBIGUOUS_PROJECT_MAPPINGS';
+  end if;
+
   -- Backfill only from one unambiguous project mapping per device.
   update public.safe_elec_devices d
      set project_id = m.project_id
