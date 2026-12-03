@@ -361,14 +361,26 @@ def device_api_required(fn):
     return wrapper
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "SAFE-ELEC-2026-SECRET-KEY-CHANGE-ME-PLEASE")
-CORS(app, supports_credentials=True)
+# Never ship a predictable Flask signing key. Production must set a stable SECRET_KEY.
+app.secret_key = os.environ.get("SECRET_KEY", "").strip() or os.urandom(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "true").strip().lower() in ("1", "true", "yes"),
+)
+_safe_elec_allowed_origins = [
+    origin.strip() for origin in os.environ.get("SAFE_ELEC_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+CORS(app, origins=_safe_elec_allowed_origins, supports_credentials=True)
 
+# Credentials are supplied only through Render environment variables.
+# Empty/missing values disable that account; no shared default password exists.
 USER_DB = {
-    "admin": {"password": "123456", "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
-    "cust0891": {"password": "123456", "name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
-    "cust0002": {"password": "123456", "name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
-    "cust0004": {"password": "123456", "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
+    "admin": {"password": os.environ.get("SAFE_ELEC_ADMIN_PASSWORD", ""), "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
+    "cust0891": {"password": os.environ.get("SAFE_ELEC_CUST0891_PASSWORD", ""), "name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
+    "cust0002": {"password": os.environ.get("SAFE_ELEC_CUST0002_PASSWORD", ""), "name": "สาขาเชียงใหม่", "customer_id": "CUST-0002"},
+    "cust0004": {"password": os.environ.get("SAFE_ELEC_CUST0004_PASSWORD", ""), "name": "โรงงานผลิต ระยอง", "customer_id": "CUST-0004"},
 }
 
 CONFIG = {
@@ -1876,7 +1888,8 @@ button:active { transform: scale(0.97); }
 def do_login():
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
-    if username in USER_DB and USER_DB[username]["password"] == password:
+    configured_password = USER_DB.get(username, {}).get("password", "")
+    if configured_password and hmac.compare_digest(configured_password.encode("utf-8"), password.encode("utf-8")):
         session["username"] = username
         session["cust_id"] = USER_DB[username]["customer_id"]
         session["name"] = USER_DB[username]["name"]
