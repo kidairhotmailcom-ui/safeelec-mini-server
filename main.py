@@ -779,7 +779,8 @@ def trigger_alert(dev):
         dev["last_alert_sent"] = datetime.now()
         print(f"✅ ส่งแจ้งเตือนสำเร็จ: {dev['device_id']}")
 
-def generate_excel_report():
+def generate_excel_report(report_devices=None):
+    report_devices = list(devices) if report_devices is None else list(report_devices)
     output = io.BytesIO()
     workbook = xlsxwriter.Workbook(output)
     
@@ -807,7 +808,7 @@ def generate_excel_report():
         ws1.write(0, col, h, fmt_header)
         ws1.set_column(col, col, 16)
     
-    for row, d in enumerate(devices, start=1):
+    for row, d in enumerate(report_devices, start=1):
         status_fmt = fmt_green if d["alert_level"]=="normal" else fmt_yellow if d["alert_level"]=="warning" else fmt_red
         online_fmt = fmt_online if d["is_online"] else fmt_offline
         role_label = d.get("role", "-")
@@ -842,7 +843,7 @@ def generate_excel_report():
         ws2.write(0, col, h, fmt_header)
         ws2.set_column(col, col, 14)
     
-    for row, d in enumerate(devices, start=1):
+    for row, d in enumerate(report_devices, start=1):
         ws2.write(row, 0, d["device_id"], fmt_left)
         ws2.write(row, 1, d["site_name"], fmt_left)
         ws2.write(row, 2, d.get("v_l1_l2", "-"), fmt_center)
@@ -872,7 +873,7 @@ def generate_excel_report():
         ws3.set_column(col, col, 22)
     
     row_num = 1
-    for d in devices:
+    for d in report_devices:
         for key, s in d.get("sensors", {}).items():
             status_text = "✅ ปกติ" if s.get("ok") is True else "❌ ผิดปกติ" if s.get("ok") is False else "⏳ รอข้อมูล"
             status_fmt = fmt_green if s.get("ok") is True else fmt_red if s.get("ok") is False else fmt_yellow
