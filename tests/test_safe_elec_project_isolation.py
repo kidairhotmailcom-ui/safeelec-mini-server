@@ -92,15 +92,12 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch("main.requests.get", side_effect=requests.Timeout("timeout")):
             self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-DEVICE"))
 
-    def test_registry_read_is_scoped_to_active_safe_elec_project(self):
+    def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
-            "device_id": "SAFE-PROJECT-DEVICE",
-            "customer_id": "CUSTOMER-1",
-            "site_name": "Project device",
-            "province": "Udon Thani",
-            "site_type": "main",
-            "is_online": False,
-            "last_seen": None,
+            "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
+            "installation_status": "installed", "customer_id": "CUSTOMER-1",
+            "site_name": "Project device", "province": "Udon Thani",
+            "site_type": "main", "is_online": False, "last_seen": None,
             "last_payload": {},
         }]
         scoped_devices = []
@@ -108,35 +105,25 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
              patch.object(main, "_safe_elec_registry_last_sync", 0), \
              patch.object(main, "devices", scoped_devices), \
-             patch("main.requests.get", side_effect=[
-                 FakeResponse([{"device_id": "SAFE-PROJECT-DEVICE"}]),
-                 FakeResponse(rows),
-             ]) as get, \
-             patch("main.requests.patch") as patch_request:
-            main.sync_safe_elec_device_registry()
-
-        self.assertEqual(get.call_count, 2)
-        mapping_params = get.call_args_list[0].kwargs["params"]
-        self.assertEqual(mapping_params["safe_elec_project_id"], "eq.safe-project-42")
-        device_params = get.call_args_list[1].kwargs["params"]
-        self.assertEqual(device_params["device_id"], "in.(SAFE-PROJECT-DEVICE)")
-        self.assertEqual(len(scoped_devices), 1)
-        self.assertEqual(scoped_devices[0]["device_id"], "SAFE-PROJECT-DEVICE")
-        patch_request.assert_not_called()
-
-    def test_registry_does_not_read_unmapped_devices_when_project_has_no_mappings(self):
-        scoped_devices = []
-        with patch.object(main, "_db_enabled", return_value=True), \
-             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
-             patch.object(main, "_safe_elec_registry_last_sync", 0), \
-             patch.object(main, "devices", scoped_devices), \
-             patch("main.requests.get", return_value=FakeResponse([])) as get:
+             patch("main.requests.get", return_value=FakeResponse(rows)) as get:
             main.sync_safe_elec_device_registry()
 
         self.assertEqual(get.call_count, 1)
-        self.assertIn("/safe_elec_iot_core_mappings", get.call_args.args[0])
-        self.assertEqual(get.call_args.kwargs["params"]["safe_elec_project_id"], "eq.safe-project-42")
-        self.assertEqual(scoped_devices, [])
+        self.assertIn("/safe_elec_devices", get.call_args.args[0])
+        self.assertEqual(get.call_args.kwargs["params"]["project_id"], "eq.safe-project-42")
+        self.assertEqual(len(scoped_devices), 1)
+        self.assertEqual(scoped_devices[0]["device_id"], "SAFE-NATIVE-DEVICE")
+        self.assertEqual(scoped_devices[0]["device_name"], "Native panel")
+
+    def test_registry_failure_does_not_clear_existing_inventory(self):
+        existing = [{"device_id": "SAFE-KEEP"}]
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_registry_last_sync", 0), \
+             patch.object(main, "devices", existing), \
+             patch("main.requests.get", side_effect=main.requests.RequestException("db down")):
+            main.sync_safe_elec_device_registry()
+        self.assertEqual(existing, [{"device_id": "SAFE-KEEP"}])
 
     def test_device_credential_lookup_requires_active_safe_elec_project_and_device(self):
         response = FakeResponse([{"device_id": "SAFE-DEVICE", "token_hash": "hash", "is_active": True}])
