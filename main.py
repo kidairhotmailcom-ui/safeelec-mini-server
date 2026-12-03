@@ -1097,39 +1097,38 @@ def load_auto_iot_core_snapshot():
                 "devices": [], "device_pair": {"status": "unconfigured"}
             }
 
-        devices_response = requests.get(
-            f"{SUPABASE_URL}/rest/v1/iot_core_devices",
-            headers=_db_headers(),
-            params={
-                "project_id": f"eq.{iot_project['id']}",
-                "select": "id,device_key,display_name,device_type,hardware_model,role,status,capabilities,metadata,last_seen_at,firmware_version",
-                "order": "registered_at.asc",
-                "limit": "100"
-            },
-            timeout=8
-        )
-        devices_response.raise_for_status()
-        core_devices = devices_response.json()
+        core_devices = []
+        page_size = 200
+        max_pages = 100
+        for page in range(max_pages):
+            offset = page * page_size
+            devices_response = requests.get(
+                f"{SUPABASE_URL}/rest/v1/iot_core_devices",
+                headers=_db_headers(),
+                params={
+                    "project_id": f"eq.{iot_project['id']}",
+                    "select": "id,device_key,display_name,device_type,hardware_model,role,status,capabilities,metadata,last_seen_at,firmware_version",
+                    "order": "registered_at.asc,id.asc",
+                    "limit": str(page_size),
+                    "offset": str(offset),
+                },
+                timeout=12
+            )
+            devices_response.raise_for_status()
+            page_rows = devices_response.json()
+            core_devices.extend(page_rows)
+            if len(page_rows) < page_size:
+                break
+        else:
+            # Never silently return a truncated fleet as if it were complete.
+            raise RuntimeError("IOT_DEVICE_REGISTRY_PAGE_LIMIT_REACHED")
 
-        telemetry_response = requests.get(
-            f"{SUPABASE_URL}/rest/v1/iot_core_telemetry",
-            headers=_db_headers(),
-            params={
-                "project_id": f"eq.{iot_project['id']}",
-                "select": "device_id,received_at",
-                "order": "received_at.desc",
-                "limit": "500"
-            },
-            timeout=8
-        )
-        telemetry_response.raise_for_status()
-        telemetry_rows = telemetry_response.json()
-        latest_received_by_device = {}
-        for row in telemetry_rows:
-            device_uuid = row.get("device_id")
-            if device_uuid and device_uuid not in latest_received_by_device:
-                latest_received_by_device[device_uuid] = row.get("received_at")
-
+        # last_seen_at is the device registry heartbeat timestamp. Avoid a global
+        # newest-500 telemetry query, which can hide quieter devices in large fleets.
+        latest_received_by_device = {
+            row.get("id"): row.get("last_seen_at")
+            for row in core_devices if row.get("id") and row.get("last_seen_at")
+        }
         device_rows = []
         for row in core_devices:
             metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
