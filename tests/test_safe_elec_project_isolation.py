@@ -361,6 +361,28 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(params["project_id"], "eq.safe-project-42")
 
 
+
+    def test_customer_report_contains_only_that_customers_devices(self):
+        customer_device = main.copy.deepcopy(main.TEMPLATE)
+        customer_device.update({"device_id": "SAFE-CUSTOMER", "customer_id": "CUST-0891",
+                                "site_name": "Customer site", "is_online": True})
+        other_device = main.copy.deepcopy(main.TEMPLATE)
+        other_device.update({"device_id": "SAFE-OTHER", "customer_id": "CUST-0002",
+                             "site_name": "Other site", "is_online": True})
+        client = main.app.test_client()
+        with patch.dict(main.app.config, {"SESSION_COOKIE_SECURE": False}), \
+             patch.object(main, "devices", [customer_device, other_device]), \
+             patch.object(main, "_safe_elec_registry_available", True), \
+             patch.object(main, "sync_safe_elec_device_registry"), \
+             patch("main.generate_excel_report", return_value={"data": b"report", "name": "report.xlsx"}) as report:
+            with client.session_transaction() as sess:
+                sess["username"] = "cust0891"
+                sess["cust_id"] = "CUST-0891"
+            response = client.get("/api/report-excel")
+        self.assertEqual(response.status_code, 200)
+        passed_devices = report.call_args.args[0]
+        self.assertEqual([d["device_id"] for d in passed_devices], ["SAFE-CUSTOMER"])
+
     def test_login_rejects_account_without_configured_password(self):
         user = {"password": "", "name": "Admin", "customer_id": "ALL"}
         with patch.dict(main.USER_DB, {"admin": user}):
