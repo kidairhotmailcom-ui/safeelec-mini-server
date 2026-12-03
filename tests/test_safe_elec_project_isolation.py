@@ -209,6 +209,51 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.get_json()["error"], "DEVICE_NOT_AUTHORIZED_IN_REGISTRY")
 
+
+    def test_malformed_json_body_does_not_crash_device_authentication(self):
+        response = main.app.test_client().post("/api/data", json=["not", "an", "object"])
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.get_json()["error"], "UNKNOWN_DEVICE")
+
+    def test_cached_inventory_is_not_reported_online_when_registry_is_unavailable(self):
+        device = main.copy.deepcopy(main.TEMPLATE)
+        device.update({"device_id": "SAFE-CACHED", "installation_status": "installed",
+                       "last_seen": main.datetime.now(), "is_online": True})
+        with patch.object(main, "devices", [device]), \
+             patch.object(main, "_safe_elec_registry_available", False), \
+             patch.object(main, "sync_safe_elec_device_registry"):
+            main.update_online()
+        self.assertFalse(device["is_online"])
+        self.assertEqual(device["status_summary"], "unavailable")
+
+    def test_dashboard_does_not_revive_retired_device_from_recent_telemetry(self):
+        device = main.copy.deepcopy(main.TEMPLATE)
+        device.update({"device_id": "SAFE-RETIRED", "installation_status": "retired",
+                       "is_online": False})
+        main._apply_dashboard_telemetry(device, {
+            "received_at": main.datetime.now().astimezone().isoformat(),
+            "payload": {"sens_temp": 28.0},
+        })
+        self.assertFalse(device["is_online"])
+        self.assertEqual(device["status_summary"], "retired")
+        self.assertEqual(device["telemetry_status"], "retired")
+
+    def test_offline_filter_includes_missing_and_future_heartbeat_rows(self):
+        with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \
+             patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
+             patch("main.requests.get", return_value=FakeResponse([], {"Content-Range": "0-0/0"})) as get:
+            response = main.app.test_client().get(
+                "/api/jarvis/v1/devices?status=offline",
+                headers={"X-Jarvis-Integration-Token": "test-integration-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        params = get.call_args.kwargs["params"]
+        self.assertIn("last_seen.is.null", params["and"])
+        self.assertIn("last_seen.gt.", params["and"])
+        self.assertEqual(params["project_id"], "eq.safe-project-42")
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
