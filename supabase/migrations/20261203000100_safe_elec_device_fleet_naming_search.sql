@@ -98,6 +98,50 @@ create index if not exists safe_elec_devices_project_created_idx
 create unique index if not exists safe_elec_devices_project_device_uidx
   on public.safe_elec_devices (project_id, device_id);
 
+-- Enforce project/device consistency in every telemetry row and optional IoT mapping.
+-- Existing mismatches abort the migration; they are never silently reassigned.
+do $
+begin
+  if exists (
+    select 1
+      from public.safe_elec_telemetry t
+      left join public.safe_elec_devices d
+        on d.project_id = t.project_id and d.device_id = t.device_id
+     where d.device_id is null
+  ) then
+    raise exception 'SAFE_ELEC_TELEMETRY_PROJECT_DEVICE_MISMATCH';
+  end if;
+
+  if exists (
+    select 1
+      from public.safe_elec_iot_core_mappings m
+      left join public.safe_elec_devices d
+        on d.project_id = m.safe_elec_project_id and d.device_id = m.device_id
+     where d.device_id is null
+  ) then
+    raise exception 'SAFE_ELEC_IOT_MAPPING_PROJECT_DEVICE_MISMATCH';
+  end if;
+end $;
+
+alter table public.safe_elec_telemetry
+  drop constraint if exists safe_elec_telemetry_project_device_fkey;
+alter table public.safe_elec_telemetry
+  add constraint safe_elec_telemetry_project_device_fkey
+  foreign key (project_id, device_id)
+  references public.safe_elec_devices (project_id, device_id);
+
+alter table public.safe_elec_iot_core_mappings
+  drop constraint if exists safe_elec_iot_mappings_project_device_fkey;
+alter table public.safe_elec_iot_core_mappings
+  add constraint safe_elec_iot_mappings_project_device_fkey
+  foreign key (safe_elec_project_id, device_id)
+  references public.safe_elec_devices (project_id, device_id);
+
+create index if not exists safe_elec_telemetry_project_device_received_idx
+  on public.safe_elec_telemetry (project_id, device_id, received_at desc);
+create index if not exists safe_elec_iot_mappings_project_device_idx
+  on public.safe_elec_iot_core_mappings (safe_elec_project_id, device_id);
+
 create or replace function public.safe_elec_validate_device_project()
 returns trigger language plpgsql set search_path = public as $$
 begin
