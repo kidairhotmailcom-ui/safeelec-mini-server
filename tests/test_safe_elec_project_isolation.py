@@ -100,6 +100,83 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch("main.requests.get") as get:
             self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-OTHER-PROJECT"))
         get.assert_not_called()
+
+    def test_registry_sync_paginates_and_replaces_stale_inventory(self):
+        first_page = [{
+            "device_id": f"SAFE-{i:04d}", "device_name": f"Panel {i}",
+            "installation_status": "retired", "is_online": False,
+            "last_seen": None, "last_payload": {},
+        } for i in range(1000)]
+        second_page = [{
+            "device_id": "SAFE-LAST", "device_name": "Last panel",
+            "installation_status": "awaiting_installation", "is_online": False,
+            "last_seen": None, "last_payload": {},
+        }]
+        existing = [{"device_id": "STALE-UNREGISTERED"}]
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_registry_last_sync", 0), \
+             patch.object(main, "devices", existing), \
+             patch("main.requests.get", side_effect=[
+                 FakeResponse(first_page), FakeResponse(second_page)
+             ]) as get:
+            main.sync_safe_elec_device_registry()
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(get.call_args_list[0].kwargs["params"]["offset"], "0")
+        self.assertEqual(get.call_args_list[1].kwargs["params"]["offset"], "1000")
+        self.assertEqual(len(existing), 1001)
+        self.assertEqual(existing[0]["device_id"], "SAFE-0000")
+        self.assertEqual(existing[-1]["device_id"], "SAFE-LAST")
+
+    def test_retired_and_awaiting_installation_never_become_online(self):
+        recent = main.datetime.now().astimezone().isoformat()
+        rows = [
+            {"device_id": "SAFE-RETIRED", "installation_status": "retired",
+             "is_online": True, "last_seen": recent, "last_payload": {}},
+            {"device_id": "SAFE-WAITING", "installation_status": "awaiting_installation",
+             "is_online": True, "last_seen": recent, "last_payload": {}},
+        ]
+        existing = [{"device_id": "STALE-DEVICE"}]
+        patch_response = Mock()
+        patch_response.raise_for_status.return_value = None
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "_safe_elec_registry_last_sync", 0), \
+             patch.object(main, "devices", existing), \
+             patch("main.requests.get", return_value=FakeResponse(rows)), \
+             patch("main.requests.patch", return_value=patch_response):
+            main.sync_safe_elec_device_registry()
+        self.assertEqual([d["device_id"] for d in existing], ["SAFE-RETIRED", "SAFE-WAITING"])
+        self.assertFalse(existing[0]["is_online"])
+        self.assertEqual(existing[0]["status_summary"], "retired")
+        self.assertFalse(existing[1]["is_online"])
+        self.assertEqual(existing[1]["status_summary"], "awaiting_installation")
+
+    def test_telemetry_payload_cannot_override_registry_identity_or_installation(self):
+        safe = main._safe_elec_normalize_telemetry_payload({
+            "device_id": "SAFE-OTHER", "project_id": "other-project",
+            "device_name": "Spoofed name", "installation_status": "installed",
+            "site_name": "Spoofed site", "role": "MASTER", "is_online": True,
+            "current_temp": "28.5", "humidity": "not-a-number",
+            "wiring_fault": "true", "firmware_version": "v2.0",
+        })
+        self.assertEqual(safe, {"current_temp": 28.5, "firmware_version": "v2.0"})
+
+    def test_online_refresh_does_not_revive_retired_or_awaiting_devices(self):
+        retired = main.copy.deepcopy(main.TEMPLATE)
+        retired.update({"device_id": "SAFE-RETIRED", "installation_status": "retired",
+                        "last_seen": main.datetime.now(), "is_online": True})
+        waiting = main.copy.deepcopy(main.TEMPLATE)
+        waiting.update({"device_id": "SAFE-WAITING", "installation_status": "awaiting_installation",
+                        "last_seen": main.datetime.now(), "is_online": True})
+        with patch.object(main, "devices", [retired, waiting]), \
+             patch.object(main, "sync_safe_elec_device_registry"):
+            main.update_online()
+        self.assertFalse(retired["is_online"])
+        self.assertEqual(retired["status_summary"], "retired")
+        self.assertFalse(waiting["is_online"])
+        self.assertEqual(waiting["status_summary"], "awaiting_installation")
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
