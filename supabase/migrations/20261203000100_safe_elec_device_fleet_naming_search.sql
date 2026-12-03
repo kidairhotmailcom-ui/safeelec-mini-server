@@ -4,6 +4,13 @@ alter table public.safe_elec_devices add column if not exists device_name text;
 update public.safe_elec_devices set device_name = device_id where device_name is null or btrim(device_name) = '';
 alter table public.safe_elec_devices alter column device_name set default '';
 alter table public.safe_elec_devices alter column device_name set not null;
+alter table public.safe_elec_devices add column if not exists installation_status text;
+update public.safe_elec_devices set installation_status = case when last_seen is null then 'awaiting_installation' else 'installed' end where installation_status is null;
+alter table public.safe_elec_devices alter column installation_status set default 'awaiting_installation';
+alter table public.safe_elec_devices alter column installation_status set not null;
+alter table public.safe_elec_devices drop constraint if exists safe_elec_devices_installation_status_check;
+alter table public.safe_elec_devices add constraint safe_elec_devices_installation_status_check check (installation_status in ('awaiting_installation','installed','retired'));
+create index if not exists safe_elec_devices_installation_status_idx on public.safe_elec_devices (installation_status);
 
 -- Trigram indexes support substring search used by the fleet API.
 create extension if not exists pg_trgm;
