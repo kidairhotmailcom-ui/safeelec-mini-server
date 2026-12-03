@@ -268,6 +268,37 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
     def test_default_session_signing_key_is_not_a_known_literal(self):
         self.assertNotEqual(main.app.secret_key, "SAFE-ELEC-2026-SECRET-KEY-CHANGE-ME-PLEASE")
 
+
+    def test_unauthenticated_clients_cannot_read_device_commands_or_config(self):
+        client = main.app.test_client()
+        for path in (
+            "/api/command?device_id=SAFE-001",
+            "/api/config?device_id=SAFE-001",
+            "/api/data?device_id=SAFE-001",
+        ):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 401, path)
+
+    def test_unauthenticated_clients_cannot_change_relay_state(self):
+        response = main.app.test_client().post(
+            "/api/command/set",
+            json={"device_id": "SAFE-001", "zone": "z1", "state": False},
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.get_json()["error"], "OWNER_AUTHENTICATION_REQUIRED")
+
+    def test_authenticated_owner_can_change_known_relay_state(self):
+        client = main.app.test_client()
+        with client.session_transaction() as sess:
+            sess["username"] = "admin"
+        with patch.dict(main.relay_state, {"SAFE-001": {"z1": True}}, clear=False):
+            response = client.post(
+                "/api/command/set",
+                json={"device_id": "SAFE-001", "zone": "z1", "state": False},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.get_json()["z1"])
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
