@@ -54,13 +54,33 @@ def _safe_elec_project_id():
         print(f"[SAFE_ELEC] project lookup failed: {type(exc).__name__}"); return None
 
 def _safe_elec_device_record(device_key):
-    if not _db_enabled() or not _safe_elec_project_id(): return None
+    project_id = _safe_elec_project_id()
+    if not _db_enabled() or not project_id or not device_key:
+        return None
     try:
-        res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",headers=_db_headers(),
-          params={"device_id":f"eq.{device_key}","is_active":"eq.true","select":"device_id,token_hash,is_active","limit":"1"},timeout=8)
-        res.raise_for_status(); rows=res.json(); return rows[0] if rows else None
-    except Exception as exc:
-        print(f"[SAFE_ELEC] credential lookup failed: {type(exc).__name__}"); return None
+        registry = requests.get(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+            headers=_db_headers(),
+            params={"device_id": f"eq.{device_key}", "project_id": f"eq.{project_id}",
+                    "select": "device_id,project_id,installation_status", "limit": "1"},
+            timeout=8,
+        )
+        registry.raise_for_status()
+        if not registry.json():
+            return None
+        res = requests.get(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",
+            headers=_db_headers(),
+            params={"device_id": f"eq.{device_key}", "is_active": "eq.true",
+                    "select": "device_id,token_hash,is_active", "limit": "1"},
+            timeout=8,
+        )
+        res.raise_for_status()
+        rows = res.json()
+        return rows[0] if rows else None
+    except requests.RequestException as exc:
+        print(f"[SAFE_ELEC] credential lookup failed: {type(exc).__name__}")
+        return None
 
 def _safe_elec_token_valid(device_key, token):
     record=_safe_elec_device_record(device_key)
@@ -69,54 +89,85 @@ def _safe_elec_token_valid(device_key, token):
     return hmac.compare_digest(digest,record["token_hash"])
 
 def sync_safe_elec_device_registry():
+    """Load the native SAFE-ELEC registry; IoT Core mappings are optional enrichment."""
     global _safe_elec_registry_last_sync
-    if not _db_enabled() or time.time()-_safe_elec_registry_last_sync<30: return
+    if not _db_enabled() or time.time() - _safe_elec_registry_last_sync < 30:
+        return
     project_id = _safe_elec_project_id()
-    if not project_id: return
+    if not project_id:
+        print("[SAFE_ELEC] registry sync blocked: project unavailable")
+        return
     try:
-        mapping_res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_iot_core_mappings",headers=_db_headers(),
-          params={"safe_elec_project_id":f"eq.{project_id}","mapping_status":"eq.active","select":"device_id"},timeout=8)
-        mapping_res.raise_for_status()
-        device_keys=[row.get("device_id") for row in mapping_res.json() if row.get("device_id")]
-        if not device_keys:
-            _safe_elec_registry_last_sync=time.time()
-            print("[SAFE_ELEC] registry synced: 0 mapped device(s)")
-            return
-        device_filter="in.("+",".join(device_keys)+")"
-        res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers=_db_headers(),
-          params={"device_id":device_filter,"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
-        res.raise_for_status(); rows=res.json()
+        res = requests.get(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+            headers=_db_headers(),
+            params={
+                "project_id": f"eq.{project_id}",
+                "select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload",
+                "order": "created_at.asc,device_id.asc",
+                "limit": "20000",
+            },
+            timeout=12,
+        )
+        res.raise_for_status()
+        rows = res.json()
+        if not isinstance(rows, list):
+            raise ValueError("SAFE_ELEC_REGISTRY_INVALID_RESPONSE")
         for row in rows:
-            key=row["device_id"]; dev=next((item for item in devices if item.get("device_id")==key),None)
+            key = row.get("device_id")
+            if not key:
+                continue
+            dev = next((item for item in devices if item.get("device_id") == key), None)
             if dev is None:
-                dev=copy.deepcopy(TEMPLATE); dev["device_id"]=key; devices.append(dev)
-            dev["customer_id"]=row.get("customer_id") or dev.get("customer_id")
-            dev["site_name"]=row.get("site_name") or key; dev["province"]=row.get("province") or ""
-            dev["site_type"]=row.get("site_type") or ""
-            dev["role"]="MASTER" if dev["site_type"]=="main" else "BACKUP" if dev["site_type"]=="backup" else "STANDALONE"
-            for field,value in (row.get("last_payload") or {}).items():
-                if field in dev and field not in ("sensors","fault_list"): dev[field]=value
-            seen=row.get("last_seen")
+                dev = copy.deepcopy(TEMPLATE)
+                dev["device_id"] = key
+                devices.append(dev)
+            dev["device_name"] = row.get("device_name") or key
+            dev["installation_status"] = row.get("installation_status") or "awaiting_installation"
+            dev["customer_id"] = row.get("customer_id") or dev.get("customer_id")
+            dev["site_name"] = row.get("site_name") or key
+            dev["province"] = row.get("province") or ""
+            dev["site_type"] = row.get("site_type") or ""
+            dev["role"] = "MASTER" if dev["site_type"] == "main" else "BACKUP" if dev["site_type"] == "backup" else "STANDALONE"
+            for field, value in (row.get("last_payload") or {}).items():
+                if field in dev and field not in ("sensors", "fault_list"):
+                    dev[field] = value
+            if dev["installation_status"] == "retired":
+                dev["is_online"] = False
+                dev["status_summary"] = "retired"
+                continue
+            seen = row.get("last_seen")
             if seen:
                 try:
-                    parsed=datetime.fromisoformat(str(seen).replace("Z","+00:00"))
-                    if parsed.tzinfo: parsed=parsed.astimezone().replace(tzinfo=None)
-                    dev["last_seen"]=parsed; dev["last_updated"]=parsed.strftime("%H:%M:%S")
-                    online_now=(datetime.now()-parsed).total_seconds()<CONFIG["STANDARD"]["OFFLINE_SEC"]
-                    dev["is_online"]=online_now
-                except (TypeError,ValueError):
-                    online_now=False; dev["is_online"]=False
+                    parsed = datetime.fromisoformat(str(seen).replace("Z", "+00:00"))
+                    if parsed.tzinfo:
+                        parsed = parsed.astimezone().replace(tzinfo=None)
+                    dev["last_seen"] = parsed
+                    dev["last_updated"] = parsed.strftime("%H:%M:%S")
+                    online_now = (datetime.now() - parsed).total_seconds() < CONFIG["STANDARD"]["OFFLINE_SEC"]
+                    dev["is_online"] = online_now
+                    dev["status_summary"] = "online" if online_now else "offline"
+                except (TypeError, ValueError):
+                    dev["last_seen"] = None
+                    dev["is_online"] = False
+                    dev["status_summary"] = "awaiting_installation" if dev["installation_status"] == "awaiting_installation" else "offline"
             else:
-                dev["last_seen"]=None; online_now=False; dev["is_online"]=False
-            if bool(row.get("is_online")) != online_now:
-                try:
-                    requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=5).raise_for_status()
-                except Exception as exc:
-                    print(f"[SAFE_ELEC] online-state persistence failed: {type(exc).__name__}")
-        _safe_elec_registry_last_sync=time.time()
-        print(f"[SAFE_ELEC] registry synced: {len(rows)} device(s)")
-    except Exception as exc: print(f"[SAFE_ELEC] registry sync failed: {type(exc).__name__}")
+                dev["last_seen"] = None
+                dev["is_online"] = False
+                dev["status_summary"] = "awaiting_installation" if dev["installation_status"] == "awaiting_installation" else "offline"
+            if bool(row.get("is_online")) != bool(dev["is_online"]):
+                requests.patch(
+                    f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+                    headers={**_db_headers(), "Prefer": "return=minimal"},
+                    params={"device_id": f"eq.{key}", "project_id": f"eq.{project_id}"},
+                    json={"is_online": bool(dev["is_online"]), "updated_at": datetime.now().astimezone().isoformat()},
+                    timeout=5,
+                ).raise_for_status()
+        _safe_elec_registry_last_sync = time.time()
+        print(f"[SAFE_ELEC] native registry synced: {len(rows)} device(s)")
+    except Exception as exc:
+        # Do not replace a previously loaded inventory with an empty list on read failure.
+        print(f"[SAFE_ELEC] registry sync failed: {type(exc).__name__}")
 
 def persist_safe_elec_telemetry(device_key,payload,observed_at):
     if not _db_enabled(): return None
@@ -1270,7 +1321,7 @@ def jarvis_device_fleet():
     status_filter = str(request.args.get("status", "")).strip().lower()
     if status_filter not in ("", "online", "offline", "awaiting_installation", "retired"):
         return jsonify({"ok": False, "error": "INVALID_STATUS_FILTER"}), 400
-    params = {"select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
+    params = {"project_id": f"eq.{project_id}", "select": "device_id,device_name,installation_status,customer_id,site_name,province,site_type,is_online,last_seen,last_payload,created_at", "order": "created_at.asc,device_id.asc", "limit": str(page_size), "offset": str((page - 1) * page_size)}
     if search:
         escaped = search.replace(",", "").replace("*", "")
         params["or"] = "(device_id.ilike.*" + escaped + "*,device_name.ilike.*" + escaped + "*)"
