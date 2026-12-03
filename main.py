@@ -1113,13 +1113,19 @@ def check_all(dev):
 @app.before_request
 def check_login():
 
-    # ESP32 ส่งข้อมูล POST โดยใช้ Device Token
-    if request.path == "/api/data" and request.method == "POST":
+    # Device-token protected APIs bypass browser-session login only so their
+    # route decorators can return machine-readable 401/403 responses.
+    if request.path == "/api/data" and request.method in ("GET", "POST"):
         return
-
-    # ESP32 read-only config/command routes bypass browser-session login;
-    # device_api_required still enforces the per-device token on these endpoints.
-    if request.path in ["/api/config", "/api/command"] and request.method == "GET":
+    if request.path in ("/api/config", "/api/command") and request.method == "GET":
+        return
+    if request.path == "/api/command/set" and request.method == "POST":
+        return
+    if request.path.startswith("/api/devices/") and request.path.endswith("/name") and request.method == "POST":
+        return
+    if request.path.startswith("/api/ota/"):
+        return
+    if request.path == "/admin/test-email":
         return
 
     # ESP32 ขอคำสั่งผ่าน endpoint แบบ token-protected รุ่นใหม่
