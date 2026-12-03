@@ -13,6 +13,7 @@ import hmac
 import hashlib
 import time
 import math
+import unicodedata
 from urllib.parse import quote
 from functools import wraps
 
@@ -1512,7 +1513,7 @@ def jarvis_device_fleet():
         return jsonify({"ok": False, "error": "INVALID_PAGINATION"}), 400
     def safe_filter(value):
         # Keep Unicode letters/digits (including Thai) while excluding PostgREST filter syntax.
-        return "".join(ch for ch in value if ch.isalnum() or ch in " _-")[:100].strip()
+        return "".join(ch for ch in value if ch.isalnum() or unicodedata.category(ch).startswith("M") or ch in " _-")[:100].strip()
 
     search = safe_filter(str(request.args.get("q", "")))
     site = safe_filter(str(request.args.get("site", "")))
@@ -1737,7 +1738,7 @@ def update_device_name(device_id):
         if not isinstance(updated_rows, list) or not updated_rows:
             return jsonify({"ok": False, "error": "DEVICE_NOT_REGISTERED"}), 404
         return jsonify({"ok": True, "device_id": device_id, "device_name": device_name}), 200
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError, TypeError) as exc:
         print(f"[SAFE_ELEC] device name update failed: {type(exc).__name__}")
         return jsonify({"ok": False, "error": "DEVICE_NAME_UPDATE_FAILED"}), 503
 
