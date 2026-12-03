@@ -385,6 +385,8 @@ def device_api_required(fn):
 def _safe_elec_owner_session_required():
     if not session.get("username"):
         return jsonify({"ok": False, "error": "OWNER_AUTHENTICATION_REQUIRED"}), 401
+    if session.get("cust_id") != "ALL":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
     return None
 
 
@@ -2228,8 +2230,10 @@ def get_device_command():
     })  
 @app.route("/admin/test-email")
 def test_email():
-    if "username" not in session:
+    if not session.get("username"):
         return jsonify({"ok": False, "error": "OWNER_AUTHENTICATION_REQUIRED"}), 401
+    if session.get("cust_id") != "ALL":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
     
     report = generate_excel_report()
     success = send_email_alert(
