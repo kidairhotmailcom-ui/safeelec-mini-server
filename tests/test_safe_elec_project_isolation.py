@@ -334,6 +334,17 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         response = main.app.test_client().get("/api/devices")
         self.assertEqual(response.status_code, 401)
 
+
+    def test_login_rate_limits_repeated_failed_attempts(self):
+        with patch.dict(main._LOGIN_FAILURES, {}, clear=True):
+            client = main.app.test_client()
+            for _ in range(main._LOGIN_MAX_FAILURES):
+                response = client.post("/do_login", data={"username": "admin", "password": "wrong"})
+                self.assertNotEqual(response.status_code, 429)
+            response = client.post("/do_login", data={"username": "admin", "password": "wrong"})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.get_json()["error"], "LOGIN_RATE_LIMITED")
+
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
