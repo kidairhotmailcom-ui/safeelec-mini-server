@@ -63,33 +63,42 @@ def _safe_elec_valid_device_id(device_id):
 
 
 def _safe_elec_device_record(device_key):
+    if not _safe_elec_valid_device_id(device_key):
+        return None
     project_id = _safe_elec_project_id()
-    if not _db_enabled() or not project_id or not device_key:
+    if not _db_enabled() or not project_id:
         return None
     try:
         registry = requests.get(
             f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
             headers=_db_headers(),
             params={"device_id": f"eq.{device_key}", "project_id": f"eq.{project_id}",
-                    "select": "device_id,project_id,installation_status", "limit": "1"},
+                    "select": "device_id,project_id,installation_status,device_name,customer_id,site_name",
+                    "limit": "1"},
             timeout=8,
         )
         registry.raise_for_status()
         registry_rows = registry.json()
-        if not registry_rows or registry_rows[0].get("installation_status") == "retired":
+        if not isinstance(registry_rows, list) or not registry_rows:
             return None
-        res = requests.get(
+        registry_record = registry_rows[0]
+        if registry_record.get("installation_status") == "retired":
+            return None
+        credential_response = requests.get(
             f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",
             headers=_db_headers(),
             params={"device_id": f"eq.{device_key}", "is_active": "eq.true",
                     "select": "device_id,token_hash,is_active", "limit": "1"},
             timeout=8,
         )
-        res.raise_for_status()
-        rows = res.json()
-        return rows[0] if rows else None
-    except requests.RequestException as exc:
-        print(f"[SAFE_ELEC] credential lookup failed: {type(exc).__name__}")
+        credential_response.raise_for_status()
+        credential_rows = credential_response.json()
+        if not isinstance(credential_rows, list) or not credential_rows:
+            return None
+        # Preserve registry state and attach only the active credential fields.
+        return {**registry_record, **credential_rows[0]}
+    except (requests.RequestException, ValueError, TypeError, IndexError) as exc:
+        print(f"[SAFE-ELEC] credential lookup failed: {type(exc).__name__}")
         return None
 
 def _safe_elec_token_valid(device_key, token):
