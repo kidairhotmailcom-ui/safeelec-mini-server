@@ -1683,7 +1683,7 @@ def get_devices():
                 device["telemetry_age_seconds"] = None
                 device["telemetry_stale"] = True
                 device["is_online"] = False
-                device["status_summary"] = "offline"
+                device["status_summary"] = "unavailable"
                 _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
                 device["telemetry_error"] = type(exc).__name__
             except (TypeError, ValueError, KeyError) as exc:
@@ -1692,7 +1692,7 @@ def get_devices():
                 device["telemetry_age_seconds"] = None
                 device["telemetry_stale"] = True
                 device["is_online"] = False
-                device["status_summary"] = "offline"
+                device["status_summary"] = "unavailable"
                 _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
                 device["telemetry_error"] = type(exc).__name__
         else:
@@ -1701,7 +1701,7 @@ def get_devices():
             device["telemetry_age_seconds"] = None
             device["telemetry_stale"] = True
             device["is_online"] = False
-            device["status_summary"] = "offline"
+            device["status_summary"] = "unavailable" if _db_enabled() else "unverified"
             _clear_dashboard_sensor_values(device, "อ่านทะเบียนอุปกรณ์ไม่ได้" if _db_enabled() else "ยังไม่ได้เชื่อมฐานข้อมูล")
         response_devices.append(device)
     response = jsonify(response_devices)
