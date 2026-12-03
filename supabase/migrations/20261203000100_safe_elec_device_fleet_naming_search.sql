@@ -40,10 +40,82 @@ create index if not exists safe_elec_devices_last_seen_idx
 create index if not exists safe_elec_devices_created_id_idx
   on public.safe_elec_devices (created_at, device_id);
 
+
+-- SAFE-ELEC owns the device registry. IoT Core mappings are optional bridges.
+alter table public.safe_elec_devices add column if not exists project_id uuid;
+
+do $
+declare
+  v_active_projects integer;
+begin
+  select count(*) into v_active_projects
+    from public.safe_elec_projects where status = 'active';
+
+  -- Backfill only from one unambiguous project mapping per device.
+  update public.safe_elec_devices d
+     set project_id = m.project_id
+    from (
+      select device_id, min(safe_elec_project_id::text)::uuid as project_id
+        from public.safe_elec_iot_core_mappings
+       where mapping_status = 'active'
+       group by device_id
+      having count(distinct safe_elec_project_id) = 1
+    ) m
+   where d.device_id = m.device_id and d.project_id is null;
+
+  -- Unmapped legacy devices can be assigned only when exactly one active
+  -- SAFE-ELEC project exists. Never guess in a multi-project installation.
+  if exists (select 1 from public.safe_elec_devices where project_id is null) then
+    if v_active_projects <> 1 then
+      raise exception 'SAFE_ELEC_DEVICE_PROJECT_BACKFILL_AMBIGUOUS';
+    end if;
+    update public.safe_elec_devices d
+       set project_id = p.id
+      from public.safe_elec_projects p
+     where d.project_id is null and p.status = 'active';
+  end if;
+end $;
+
+alter table public.safe_elec_devices
+  alter column project_id set not null;
+alter table public.safe_elec_devices
+  drop constraint if exists safe_elec_devices_project_id_fkey;
+alter table public.safe_elec_devices
+  add constraint safe_elec_devices_project_id_fkey
+  foreign key (project_id) references public.safe_elec_projects(id);
+create index if not exists safe_elec_devices_project_created_idx
+  on public.safe_elec_devices (project_id, created_at, device_id);
+create unique index if not exists safe_elec_devices_project_device_uidx
+  on public.safe_elec_devices (project_id, device_id);
+
+create or replace function public.safe_elec_validate_device_project()
+returns trigger language plpgsql set search_path = public as $
+begin
+  if new.project_id is null then
+    select id into new.project_id
+      from public.safe_elec_projects
+     where project_key = current_setting('app.safe_elec_project_key', true)
+       and status = 'active'
+     limit 1;
+  end if;
+  if new.project_id is null or not exists (
+    select 1 from public.safe_elec_projects
+     where id = new.project_id and status = 'active'
+  ) then
+    raise exception 'SAFE_ELEC_DEVICE_PROJECT_NOT_ACTIVE';
+  end if;
+  return new;
+end;
+$;
+drop trigger if exists safe_elec_validate_device_project on public.safe_elec_devices;
+create trigger safe_elec_validate_device_project
+before insert or update of project_id on public.safe_elec_devices
+for each row execute function public.safe_elec_validate_device_project();
+
 -- Credential provisioning is project-scoped and no longer limited to two hard-coded IDs.
 create or replace function public.provision_safe_elec_device_credential(p_project_key text,p_device_key text,p_expected_role text,p_token_hash text)
 returns table(device_key text,role text) language plpgsql security definer set search_path=public as $$
-declare v_site_type text; v_role text;
+declare v_project_id uuid; v_site_type text; v_role text;
 begin
  if p_project_key is null or btrim(p_project_key) = ''
  or p_device_key is null or btrim(p_device_key) = ''
@@ -51,27 +123,11 @@ begin
  or p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
    raise exception 'INVALID_SAFE_ELEC_CREDENTIAL_REQUEST';
  end if;
- if not exists(select 1 from public.safe_elec_projects where project_key=p_project_key and status='active') then
-   raise exception 'SAFE_ELEC_PROJECT_NOT_ACTIVE';
- end if;
- select site_type into v_site_type from public.safe_elec_devices where device_id=p_device_key;
- if not found then raise exception 'SAFE_ELEC_DEVICE_NOT_REGISTERED'; end if;
- v_role := case when v_site_type='main' then 'master' when v_site_type='backup' then 'backup' else 'standalone' end;
- if v_role <> p_expected_role then raise exception 'SAFE_ELEC_DEVICE_ROLE_MISMATCH'; end if;
- insert into public.safe_elec_device_credentials(device_id,token_hash,is_active,rotated_at,updated_at)
- values(p_device_key,p_token_hash,true,now(),now())
- on conflict(device_id) do update set token_hash=excluded.token_hash,is_active=true,rotated_at=now(),updated_at=now();
- return query select p_device_key,v_role;
-end; $$;
-revoke all on function public.provision_safe_elec_device_credential(text,text,text,text) from public,anon,authenticated;
-grant execute on function public.provision_safe_elec_device_credential(text,text,text,text) to service_role;
- then
-   raise exception 'INVALID_SAFE_ELEC_CREDENTIAL_REQUEST';
- end if;
- if not exists(select 1 from public.safe_elec_projects where project_key=p_project_key and status='active') then
-   raise exception 'SAFE_ELEC_PROJECT_NOT_ACTIVE';
- end if;
- select site_type into v_site_type from public.safe_elec_devices where device_id=p_device_key;
+ select id into v_project_id from public.safe_elec_projects
+  where project_key=p_project_key and status='active';
+ if v_project_id is null then raise exception 'SAFE_ELEC_PROJECT_NOT_ACTIVE'; end if;
+ select site_type into v_site_type from public.safe_elec_devices
+  where device_id=p_device_key and project_id=v_project_id;
  if not found then raise exception 'SAFE_ELEC_DEVICE_NOT_REGISTERED'; end if;
  v_role := case when v_site_type='main' then 'master' when v_site_type='backup' then 'backup' else 'standalone' end;
  if v_role <> p_expected_role then raise exception 'SAFE_ELEC_DEVICE_ROLE_MISMATCH'; end if;
