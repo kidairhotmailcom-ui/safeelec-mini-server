@@ -170,6 +170,7 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
         waiting.update({"device_id": "SAFE-WAITING", "installation_status": "awaiting_installation",
                         "last_seen": main.datetime.now(), "is_online": True})
         with patch.object(main, "devices", [retired, waiting]), \
+             patch.object(main, "_safe_elec_registry_available", True), \
              patch.object(main, "sync_safe_elec_device_registry"):
             main.update_online()
         self.assertFalse(retired["is_online"])
