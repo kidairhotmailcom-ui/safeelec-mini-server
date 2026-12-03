@@ -1589,6 +1589,7 @@ def update_device_name(device_id):
     if session.get("cust_id") != "ALL":
         return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
     data = request.get_json(silent=True) or {}
+    device_id = str(device_id).strip()[:128]
     device_name = str(data.get("device_name", "")).strip()[:120]
     if not device_name:
         return jsonify({"ok": False, "error": "DEVICE_NAME_REQUIRED"}), 400
@@ -1605,6 +1606,9 @@ def update_device_name(device_id):
             return jsonify({"ok": False, "error": "DEVICE_NOT_REGISTERED"}), 404
         updated = requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices", headers={**_db_headers(), "Prefer": "return=representation"}, params={"device_id": "eq." + device_id, "project_id": "eq." + _safe_elec_project_id()}, json={"device_name": device_name, "updated_at": datetime.now().astimezone().isoformat()}, timeout=8)
         updated.raise_for_status()
+        updated_rows = updated.json()
+        if not isinstance(updated_rows, list) or not updated_rows:
+            return jsonify({"ok": False, "error": "DEVICE_NOT_REGISTERED"}), 404
         return jsonify({"ok": True, "device_id": device_id, "device_name": device_name}), 200
     except requests.RequestException as exc:
         print(f"[SAFE_ELEC] device name update failed: {type(exc).__name__}")
@@ -2421,7 +2425,7 @@ def jarvis_firmware_backup_pending():
 def jarvis_firmware_backup_claim():
     data = request.get_json(silent=True) or {}
     device_id = str(data.get("device_id", "")).strip()
-    if device_id != "SAFE-001":
+    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/claim",
@@ -2436,7 +2440,7 @@ def jarvis_firmware_backup_claim():
 def jarvis_firmware_backup_status():
     data = request.get_json(silent=True) or {}
     device_id = str(data.get("device_id", "")).strip()
-    if device_id != "SAFE-001":
+    if device_id != "SAFE-001" or not _safe_elec_ota_device_authorized(device_id) or not _safe_elec_valid_update_id(data.get("update_id")):
         return jsonify({"ok": False, "error": "MASTER_BRIDGE_ONLY"}), 403
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/bridge/backup/status",
