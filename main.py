@@ -982,6 +982,16 @@ def update_device_energy(dev, hours=1):
                 dev["energy_alerts"].append(f"⚠️ {name}: พบกระแสรั่ว สูญเสีย ~{loss_kwh} kWh/วัน")
 
 def check_all(dev):
+    # Retired, not-yet-installed, or unverified inventory must not generate
+    # ordinary offline alarms or expose cached sensor readings as current.
+    installation = dev.get("installation_status")
+    if installation in ("retired", "awaiting_installation") or dev.get("status_summary") == "unavailable":
+        dev["is_online"] = False
+        dev["status_summary"] = installation if installation in ("retired", "awaiting_installation") else "unavailable"
+        dev["alert_level"] = "normal"
+        dev["fault_list"] = []
+        _clear_dashboard_sensor_values(dev, "ไม่มีข้อมูลปัจจุบัน")
+        return dev
     S = CONFIG["STANDARD"]
     faults = check_ground(dev)
     faults += check_dual_backup(dev)
