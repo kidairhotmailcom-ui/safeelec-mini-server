@@ -226,6 +226,25 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
 
 
 
+
+    def test_telemetry_identity_alias_cannot_redirect_an_authenticated_device(self):
+        device = main.copy.deepcopy(main.TEMPLATE)
+        device.update({"device_id": "SAFE-A", "installation_status": "installed"})
+        with patch.dict(main.DEVICE_TOKENS, {"SAFE-A": "device-secret"}), \
+             patch.object(main, "devices", [device]), \
+             patch.object(main, "_safe_elec_device_record", return_value={
+                 "device_id": "SAFE-A", "installation_status": "installed"
+             }), \
+             patch("main.persist_safe_elec_telemetry", return_value=True) as persist:
+            response = main.app.test_client().post(
+                "/api/data",
+                json={"device_id": "SAFE-A", "id": "SAFE-B", "temp": 27.5},
+                headers={"X-Device-Token": "device-secret"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["device_id"], "SAFE-A")
+        self.assertEqual(persist.call_args.args[0], "SAFE-A")
+
     def test_device_command_rejects_registered_but_uninstalled_device(self):
         with patch.dict(main.DEVICE_TOKENS, {"SAFE-WAITING": "device-secret"}), \
              patch.object(main, "_safe_elec_device_record", return_value={
