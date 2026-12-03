@@ -25,9 +25,9 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
             "is_online": False, "last_seen": None, "last_payload": {}, "created_at": "2026-12-03T00:00:00Z",
         }]
         with patch.object(main, "JARVIS_INTEGRATION_TOKEN", "test-integration-token"), \
-             patch.object(main, "_db_enabled", return_value=True), \\
-             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \\
-             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \\
+             patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-42"), \
+             patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
              patch("main.requests.get", return_value=FakeResponse(rows, {"Content-Range": "0-0/1"})) as get:
             response = main.app.test_client().get(
                 "/api/jarvis/v1/devices",
