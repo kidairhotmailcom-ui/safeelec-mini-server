@@ -44,7 +44,7 @@ create index if not exists safe_elec_devices_created_id_idx
 -- SAFE-ELEC owns the device registry. IoT Core mappings are optional bridges.
 alter table public.safe_elec_devices add column if not exists project_id uuid;
 
-do $
+do $$
 declare
   v_active_projects integer;
 begin
@@ -74,7 +74,7 @@ begin
       from public.safe_elec_projects p
      where d.project_id is null and p.status = 'active';
   end if;
-end $;
+end $$;
 
 alter table public.safe_elec_devices
   alter column project_id set not null;
@@ -89,7 +89,7 @@ create unique index if not exists safe_elec_devices_project_device_uidx
   on public.safe_elec_devices (project_id, device_id);
 
 create or replace function public.safe_elec_validate_device_project()
-returns trigger language plpgsql set search_path = public as $
+returns trigger language plpgsql set search_path = public as $$
 begin
   if new.project_id is null then
     select id into new.project_id
@@ -106,7 +106,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 drop trigger if exists safe_elec_validate_device_project on public.safe_elec_devices;
 create trigger safe_elec_validate_device_project
 before insert or update of project_id on public.safe_elec_devices
