@@ -76,6 +76,7 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch("main.requests.get", return_value=registry) as get:
             self.assertTrue(main._safe_elec_ota_device_authorized("SAFE-DEVICE"))
         self.assertEqual(get.call_args.kwargs["params"]["installation_status"], "eq.installed")
+        self.assertEqual(get.call_args.kwargs["params"]["project_id"], "eq.safe-project-42")
 
     def test_ota_authorization_fails_closed_for_retired_or_unregistered_device(self):
         with patch.object(main, "_db_enabled", return_value=True), \
@@ -92,6 +93,13 @@ class SafeElecProjectIsolationTests(unittest.TestCase):
              patch("main.requests.get", side_effect=requests.Timeout("timeout")):
             self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-DEVICE"))
 
+    def test_ota_authorization_cannot_accept_device_from_another_project(self):
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_project_id", return_value="safe-project-A"), \
+             patch.object(main, "_safe_elec_device_record", return_value=None), \
+             patch("main.requests.get") as get:
+            self.assertFalse(main._safe_elec_ota_device_authorized("SAFE-OTHER-PROJECT"))
+        get.assert_not_called()
     def test_registry_reads_native_devices_without_requiring_iot_mapping(self):
         rows = [{
             "device_id": "SAFE-NATIVE-DEVICE", "device_name": "Native panel",
