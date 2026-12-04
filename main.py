@@ -41,12 +41,12 @@ def _db_headers():
 def _db_enabled():
     return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)
 
-def _safe_elec_project_id():
+def _safe_elec_project_id(timeout=8):
     if not _db_enabled(): return None
     if time.time() - _safe_elec_project_cache["checked_at"] < 30: return _safe_elec_project_cache["id"]
     try:
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_projects",headers=_db_headers(),
-          params={"project_key":f"eq.{SAFE_ELEC_PROJECT_KEY}","status":"eq.active","select":"id","limit":"1"},timeout=8)
+          params={"project_key":f"eq.{SAFE_ELEC_PROJECT_KEY}","status":"eq.active","select":"id","limit":"1"},timeout=timeout)
         res.raise_for_status(); rows=res.json(); project_id=rows[0]["id"] if rows else None
         _safe_elec_project_cache.update({"id":project_id,"checked_at":time.time()}); return project_id
     except Exception as exc:
@@ -68,14 +68,14 @@ def _safe_elec_token_valid(device_key, token):
     digest=hashlib.sha256(token.encode("utf-8")).hexdigest()
     return hmac.compare_digest(digest,record["token_hash"])
 
-def sync_safe_elec_device_registry():
+def sync_safe_elec_device_registry(timeout=8):
     global _safe_elec_registry_last_sync
     if not _db_enabled() or time.time()-_safe_elec_registry_last_sync<30: return
-    project_id = _safe_elec_project_id()
+    project_id = _safe_elec_project_id(timeout=timeout)
     if not project_id: return
     try:
         mapping_res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_iot_core_mappings",headers=_db_headers(),
-          params={"safe_elec_project_id":f"eq.{project_id}","mapping_status":"eq.active","select":"device_id"},timeout=8)
+          params={"safe_elec_project_id":f"eq.{project_id}","mapping_status":"eq.active","select":"device_id"},timeout=timeout)
         mapping_res.raise_for_status()
         device_keys=[row.get("device_id") for row in mapping_res.json() if row.get("device_id")]
         if not device_keys:
@@ -84,7 +84,7 @@ def sync_safe_elec_device_registry():
             return
         device_filter="in.("+",".join(device_keys)+")"
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers=_db_headers(),
-          params={"device_id":device_filter,"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=8)
+          params={"device_id":device_filter,"select":"device_id,customer_id,site_name,province,site_type,is_online,last_seen,last_payload","order":"created_at.asc"},timeout=timeout)
         res.raise_for_status(); rows=res.json()
         for row in rows:
             key=row["device_id"]; dev=next((item for item in devices if item.get("device_id")==key),None)
@@ -111,7 +111,7 @@ def sync_safe_elec_device_registry():
             if bool(row.get("is_online")) != online_now:
                 try:
                     requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=5).raise_for_status()
+                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=min(timeout, 5)).raise_for_status()
                 except Exception as exc:
                     print(f"[SAFE_ELEC] online-state persistence failed: {type(exc).__name__}")
         _safe_elec_registry_last_sync=time.time()
@@ -136,7 +136,7 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
     except Exception as exc:
         print(f"[SAFE_ELEC] telemetry persistence failed: {type(exc).__name__}"); return False
 
-def _latest_safe_elec_telemetry(device_key):
+def _latest_safe_elec_telemetry(device_key, timeout=8):
     """Read the authoritative latest received telemetry, independent of web worker memory."""
     if not _db_enabled():
         return None
@@ -153,7 +153,7 @@ def _latest_safe_elec_telemetry(device_key):
             "order": "received_at.desc",
             "limit": "1",
         },
-        timeout=8,
+        timeout=timeout,
     )
     response.raise_for_status()
     rows = response.json()
@@ -1367,7 +1367,7 @@ def get_devices():
     # Refresh the existing SAFE-ELEC registry before applying tenant scope.
     # This does not create devices or change project/device ownership.
     try:
-        sync_safe_elec_device_registry()
+        sync_safe_elec_device_registry(timeout=2)
     except Exception as exc:
         print(f"[SAFE_ELEC] dashboard registry refresh failed: {type(exc).__name__}")
 
@@ -1383,7 +1383,7 @@ def get_devices():
         device = copy.deepcopy(source_device)
         if _db_enabled():
             try:
-                latest = _latest_safe_elec_telemetry(device["device_id"])
+                latest = _latest_safe_elec_telemetry(device["device_id"], timeout=3)
                 _apply_dashboard_telemetry(device, latest)
             except requests.RequestException as exc:
                 # Do not silently present worker-local values as current telemetry.
@@ -1705,7 +1705,7 @@ async function load(){
       list.innerHTML = '<div class="no-result">กำลังโหลดรายการอุปกรณ์...</div>';
     }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 25000);
     let res;
     try {
       res = await fetch('/api/devices', {

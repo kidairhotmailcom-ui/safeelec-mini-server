@@ -35,7 +35,7 @@ class DeviceDiscoveryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         ids = {device["device_id"] for device in response.get_json()}
         self.assertTrue({"SAFE-001", "SAFE-001-BAK"}.issubset(ids))
-        sync_registry.assert_called_once_with()
+        sync_registry.assert_called_once_with(timeout=2)
 
     @patch.object(main, "_db_enabled", return_value=False)
     @patch.object(main, "sync_safe_elec_device_registry")
