@@ -28,6 +28,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
+#include "secrets.h"
 
 // ==============================================================
 // ตัวเลือกนโยบาย (ยังรอการยืนยันจากเจ้าของระบบ — ค่าตั้งต้นคือพฤติกรรมเดิม/ปลอดภัยไว้ก่อน)
@@ -209,8 +210,6 @@ float HUMI_HIGH_LIMIT       = 75.0;
 #define INTERBOARD_UART_TX_PIN TX
 #define INTERBOARD_UART_RX_PIN RX
 #define INTERBOARD_UART_BAUD   115200
-#include "secrets.h"
-
 #ifndef SAFE_ELEC_DEVICE_TOKEN
 #define SAFE_ELEC_DEVICE_TOKEN ""
 #endif
