@@ -1345,10 +1345,30 @@ def receive():
 
 @app.route("/api/devices")
 def get_devices():
-    my_cust = session.get("cust_id", "")
-    visible_devices = devices if my_cust == "ALL" else [
-        d for d in devices if d["customer_id"] == my_cust
-    ]
+    # Match the dashboard's authentication boundary. An expired/missing session
+    # must be explicit, never look like an empty device registry.
+    if "username" not in session:
+        return jsonify({"ok": False, "error": "AUTH_REQUIRED",
+                        "message": "กรุณาเข้าสู่ระบบใหม่"}), 401
+
+    my_cust = str(session.get("cust_id", "")).strip()
+    if not my_cust:
+        return jsonify({"ok": False, "error": "CUSTOMER_SCOPE_MISSING"}), 403
+
+    # Refresh the existing SAFE-ELEC registry before applying tenant scope.
+    # This does not create devices or change project/device ownership.
+    try:
+        sync_safe_elec_device_registry()
+    except Exception as exc:
+        print(f"[SAFE_ELEC] dashboard registry refresh failed: {type(exc).__name__}")
+
+    if my_cust == "ALL":
+        visible_devices = list(devices)
+    else:
+        visible_devices = [
+            d for d in devices
+            if str(d.get("customer_id", "")).strip() == my_cust
+        ]
     response_devices = []
     for source_device in visible_devices:
         device = copy.deepcopy(source_device)
@@ -1674,7 +1694,11 @@ async function load(){
     all = await res.json();
     applyFilterAndRender();
   } catch (err) {
-    document.getElementById('result-info').textContent = 'โหลดข้อมูลเซ็นเซอร์ไม่สำเร็จ — กำลังลองใหม่';
+    const info = document.getElementById('result-info');
+    info.textContent = err.message === 'HTTP 401'
+      ? 'หมดเวลาเข้าสู่ระบบ — กรุณาเข้าสู่ระบบใหม่'
+      : 'โหลดรายการอุปกรณ์ไม่สำเร็จ (' + err.message + ') — กำลังลองใหม่';
+    document.getElementById('list').innerHTML = '<div class="no-result">ยังไม่สามารถแสดงรายการอุปกรณ์ได้</div>';
   }
 }
 function telemetryLabel(d){
