@@ -8,6 +8,12 @@ class RelayControlTests(unittest.TestCase):
     def setUp(self):
         self.client = main.app.test_client()
         self.original_commands = copy.deepcopy(main.relay_state)
+        self.original_before_request = {
+            key: list(callbacks)
+            for key, callbacks in main.app.before_request_funcs.items()
+        }
+        # Keep unrelated periodic dashboard/alert hooks out of isolated route tests.
+        main.app.before_request_funcs[None] = []
         for device_id in main.relay_state:
             for zone in main.relay_state[device_id]:
                 main.relay_state[device_id][zone] = False
@@ -15,6 +21,8 @@ class RelayControlTests(unittest.TestCase):
     def tearDown(self):
         main.relay_state.clear()
         main.relay_state.update(self.original_commands)
+        main.app.before_request_funcs.clear()
+        main.app.before_request_funcs.update(self.original_before_request)
 
     def login(self, username="admin", customer_id="ALL"):
         with self.client.session_transaction() as session:
