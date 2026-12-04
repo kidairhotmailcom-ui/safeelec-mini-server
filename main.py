@@ -1697,17 +1697,46 @@ let currentView = 'mini';
 const CONFIG_SITE_TYPES = """ + json.dumps(CONFIG["SITE_TYPES"], ensure_ascii=False) + """;
 
 async function load(){
+  const info = document.getElementById('result-info');
+  const list = document.getElementById('list');
   try {
-    const res = await fetch('/api/devices', {cache: 'no-store'});
+    if (!Array.isArray(all) || all.length === 0) {
+      info.textContent = 'กำลังค้นหาอุปกรณ์จากทะเบียนระบบ...';
+      list.innerHTML = '<div class="no-result">กำลังโหลดรายการอุปกรณ์...</div>';
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    let res;
+    try {
+      res = await fetch('/api/devices', {
+        cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+        headers: {'Accept':'application/json'}
+      });
+    } finally { clearTimeout(timeout); }
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    all = await res.json();
+    const payload = await res.json();
+    if (!Array.isArray(payload)) throw new Error('รูปแบบข้อมูลจาก API ไม่ถูกต้อง');
+    all = payload.filter(d => d && typeof d === 'object').map(d => ({
+      ...d,
+      device_id: String(d.device_id || 'ไม่ทราบรหัสอุปกรณ์'),
+      site_name: String(d.site_name || '-'),
+      customer_id: String(d.customer_id || '-'),
+      province: String(d.province || '-'),
+      site_type: String(d.site_type || ''),
+      status_summary: d.status_summary || 'offline',
+      is_online: d.is_online === true,
+      sensors: d.sensors && typeof d.sensors === 'object' ? d.sensors : {},
+      fault_list: Array.isArray(d.fault_list) ? d.fault_list : [],
+      relay_state: d.relay_state && typeof d.relay_state === 'object' ? d.relay_state : {},
+      relay_gpio_levels: d.relay_gpio_levels && typeof d.relay_gpio_levels === 'object' ? d.relay_gpio_levels : {}
+    }));
     applyFilterAndRender();
   } catch (err) {
-    const info = document.getElementById('result-info');
+    const reason = err.name === 'AbortError' ? 'หมดเวลารอ API' : err.message;
     info.textContent = err.message === 'HTTP 401'
       ? 'หมดเวลาเข้าสู่ระบบ — กรุณาเข้าสู่ระบบใหม่'
-      : 'โหลดรายการอุปกรณ์ไม่สำเร็จ (' + err.message + ') — กำลังลองใหม่';
-    document.getElementById('list').innerHTML = '<div class="no-result">ยังไม่สามารถแสดงรายการอุปกรณ์ได้</div>';
+      : 'โหลดรายการอุปกรณ์ไม่สำเร็จ (' + reason + ') — กำลังลองใหม่';
+    list.innerHTML = '<div class="no-result">ยังไม่สามารถแสดงรายการอุปกรณ์ได้ กรุณาตรวจสอบการเชื่อมต่อ</div>';
   }
 }
 function telemetryLabel(d){
@@ -1739,8 +1768,9 @@ function getSensorIcon(s){
   return '⏳';
 }
 function matchDevice(d, kw){
+  if(!d || typeof d !== 'object') return false;
   if(!kw) return true;
-  const typeLabel = CONFIG_SITE_TYPES[d.site_type] || d.site_type;
+  const typeLabel = CONFIG_SITE_TYPES[d.site_type] || d.site_type || '';
   const searchText = [
     d.device_id, d.site_name, d.customer_id, d.province, typeLabel,
     d.status_summary, d.is_online ? 'ออนไลน์' : 'ออฟไลน์',
@@ -1749,7 +1779,9 @@ function matchDevice(d, kw){
   return searchText.includes(kw);
 }
 function applyFilterAndRender(){
-  const kw = document.getElementById('q').value.trim().toLowerCase();
+  const search = document.getElementById('q');
+  const kw = (search ? search.value : '').trim().toLowerCase();
+  if (!Array.isArray(all)) all = [];
   let filtered = all.filter(d => matchDevice(d, kw));
   if (!kw) {
     document.getElementById('result-info').innerHTML =
@@ -1761,6 +1793,7 @@ function applyFilterAndRender(){
   render(filtered);
 }
 function render(list){
+  if (!Array.isArray(list)) list = [];
   if(list.length === 0){
     document.getElementById('list').innerHTML = `<div class="no-result">ไม่พบอุปกรณ์ในรายการ</div>`;
     return;
@@ -1817,9 +1850,18 @@ async function setRelay(deviceId, zone, state) {
   alert(zone.toUpperCase() + ' รับคำสั่ง ' + (state ? 'ON' : 'OFF') + ' แล้ว — รอข้อมูลยืนยันจากบอร์ด');
   await load();
 }
+window.addEventListener('error', function(event) {
+  const info = document.getElementById('result-info');
+  if (info) info.textContent = 'หน้า Dashboard พบข้อผิดพลาดในการแสดงผล — ' + (event.message || 'JavaScript error');
+});
+window.addEventListener('unhandledrejection', function(event) {
+  const info = document.getElementById('result-info');
+  if (info) info.textContent = 'หน้า Dashboard โหลดข้อมูลไม่สำเร็จ — ' + String(event.reason || 'Promise error');
+});
+const searchInput = document.getElementById('q');
+if (searchInput) searchInput.addEventListener('input', applyFilterAndRender);
 load();
-document.getElementById('q').addEventListener('input', applyFilterAndRender);
-setInterval(load, 5000);
+setInterval(load, 10000);
 </script>
 </body>
 </html>
