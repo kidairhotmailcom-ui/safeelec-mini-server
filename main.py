@@ -1351,7 +1351,16 @@ def get_devices():
         return jsonify({"ok": False, "error": "AUTH_REQUIRED",
                         "message": "กรุณาเข้าสู่ระบบใหม่"}), 401
 
-    my_cust = str(session.get("cust_id", "")).strip()
+    # Backward compatibility: sessions created before customer scoping was
+    # added may contain a username but no cust_id. Recover the same scope from
+    # the existing account record; never widen a customer to ALL.
+    username = str(session.get("username", "")).strip()
+    my_cust = str(session.get("cust_id") or "").strip()
+    if not my_cust:
+        account = USER_DB.get(username, {})
+        my_cust = str(account.get("customer_id") or "").strip()
+        if my_cust:
+            session["cust_id"] = my_cust
     if not my_cust:
         return jsonify({"ok": False, "error": "CUSTOMER_SCOPE_MISSING"}), 403
 

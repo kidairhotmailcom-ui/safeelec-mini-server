@@ -54,8 +54,22 @@ class DeviceDiscoveryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), [])
 
-    def test_missing_customer_scope_is_explicit_error(self):
-        self.login("admin", "")
+    @patch.object(main, "_db_enabled", return_value=False)
+    @patch.object(main, "sync_safe_elec_device_registry")
+    def test_legacy_session_recovers_customer_scope_and_discovers_pair(self, _sync_registry, _db_enabled):
+        with self.client.session_transaction() as session:
+            session["username"] = "cust0891"
+        response = self.client.get("/api/devices")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/api/devices").status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertEqual(session.get("cust_id"), "CUST-0891")
+        ids = {device["device_id"] for device in response.get_json()}
+        self.assertTrue({"SAFE-001", "SAFE-001-BAK"}.issubset(ids))
+
+    def test_unknown_legacy_user_without_customer_scope_is_explicit_error(self):
+        with self.client.session_transaction() as session:
+            session["username"] = "unknown-user"
         response = self.client.get("/api/devices")
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.get_json()["error"], "CUSTOMER_SCOPE_MISSING")
