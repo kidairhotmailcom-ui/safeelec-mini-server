@@ -170,6 +170,34 @@ def _clear_dashboard_sensor_values(device, label="ไม่มีข้อมู
             sensor["ok"] = None
 
 
+def _clear_relay_telemetry(device):
+    """Mark relay readback unknown when no fresh board telemetry is available."""
+    device["relay_state"] = {f"z{i}": None for i in range(1, 7)}
+    device["relay_gpio_levels"] = {f"z{i}": None for i in range(1, 7)}
+
+
+def _apply_relay_telemetry(device, payload):
+    """Map each firmware zone's state and GPIO readback to the same zone only."""
+    states = dict(device.get("relay_state") or {})
+    gpio_levels = dict(device.get("relay_gpio_levels") or {})
+    for i in range(1, 7):
+        zone = f"z{i}"
+        state_key = f"z_state_{i}"
+        if state_key in payload:
+            raw_state = payload[state_key]
+            if isinstance(raw_state, bool):
+                states[zone] = raw_state
+            elif type(raw_state) is int and raw_state in (0, 1):
+                states[zone] = bool(raw_state)
+        gpio_key = f"z_gpio_level_{i}"
+        if gpio_key in payload:
+            raw_gpio = payload[gpio_key]
+            if isinstance(raw_gpio, str) and raw_gpio.strip().upper() in ("HIGH", "LOW"):
+                gpio_levels[zone] = raw_gpio.strip().upper()
+    device["relay_state"] = states
+    device["relay_gpio_levels"] = gpio_levels
+
+
 def _apply_dashboard_telemetry(device, row):
     """Overlay one database snapshot onto a response copy; never mutate process-global state."""
     if not row:
@@ -184,9 +212,10 @@ def _apply_dashboard_telemetry(device, row):
     payload = row.get("payload") or {}
     if not isinstance(payload, dict):
         payload = {}
+    _apply_relay_telemetry(device, payload)
     for key, value in payload.items():
         normalized_key = FIELD_MAP.get(str(key).lower().strip(), str(key).lower().strip())
-        if normalized_key in device and normalized_key not in ("sensors", "fault_list"):
+        if normalized_key in device and normalized_key not in ("sensors", "fault_list", "relay_state", "relay_gpio_levels"):
             device[normalized_key] = value
     for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
         if sensor_key not in payload:
@@ -219,11 +248,13 @@ def _apply_dashboard_telemetry(device, row):
         device["last_updated"] = received_dt.astimezone().strftime("%H:%M:%S")
         device["is_online"] = not device["telemetry_stale"]
         if device["telemetry_stale"]:
+            _clear_relay_telemetry(device)
             device["status_summary"] = "offline"
             # The last database row is historical once it exceeds OFFLINE_SEC.
             # Do not display its numeric sensor values as if they were current.
             _clear_dashboard_sensor_values(device, "ข้อมูลหมดอายุ")
     except (TypeError, ValueError):
+        _clear_relay_telemetry(device)
         device["telemetry_age_seconds"] = None
         device["telemetry_stale"] = True
         device["telemetry_status"] = "unavailable"
@@ -368,7 +399,8 @@ TEMPLATE = {
     "backup_active": False, "partner_online": True, "partner_id": "",
     "current_temp": 0.0, "humidity": 0.0, "power_status": "MAIN AC",
     "wiring_fault": False, "critical_shutdown": False,
-    "relay_state": True, "safety_lock": False,
+    "relay_state": {"z1": None, "z2": None, "z3": None, "z4": None, "z5": None, "z6": None},
+    "relay_gpio_levels": {"z1": None, "z2": None, "z3": None, "z4": None, "z5": None, "z6": None}, "safety_lock": False,
     "v_l1_l2": 380.0, "v_l2_l3": 380.0, "v_l3_l1": 380.0,
     "a_l1": 0.0, "a_l2": 0.0, "a_l3": 0.0, "a_n": 0.0,
     "power_kw": 0.0, "balance_3ph_ok": True,
@@ -639,7 +671,7 @@ def generate_excel_report():
         ws2.write(row, 15, "✅ ปกติ" if d.get("balance_3ph_ok") else "⚠️ ไม่สมดุล", fmt_center)
         ws2.write(row, 16, "✅ ปกติ" if d.get("z_balance_ok") else "⚠️ ไม่สมดุล", fmt_center)
         ws2.write(row, 17, d.get("power_status", "-"), fmt_center)
-        ws2.write(row, 18, "ON" if d.get("relay_state") else "OFF", fmt_center)
+        ws2.write(row, 18, "ON" if any(v is True for v in (d.get("relay_state") or {}).values()) else "OFF/UNKNOWN", fmt_center)
         ws2.write(row, 19, "ล็อก" if d.get("safety_lock") else "ปกติ", fmt_center)
 
     # ===== แผ่น 3: สถานะเซ็นเซอร์ =====
@@ -1273,8 +1305,9 @@ def receive():
     if not d:
         return jsonify({"ok": False, "error": f"ไม่พบอุปกรณ์: {dev_id}"}), 404
     for k, v in normalized.items():
-        if k in d and k not in ["sensors", "fault_list"]:
+        if k in d and k not in ["sensors", "fault_list", "relay_state", "relay_gpio_levels"]:
             d[k] = v
+    _apply_relay_telemetry(d, normalized)
     # Copy sensor telemetry into the exact structure consumed by the dashboard
     # before check_all() evaluates sensor status.
     for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
@@ -1711,12 +1744,14 @@ function render(list){
         <div class="section">
           <b>🔧 ควบคุมรีเลย์</b>
           <div class="grid" style="grid-template-columns: repeat(3,1fr);gap:8px;margin-top:10px;">
-            <button onclick="toggleRelay('${d.device_id}','z1')" id="btn-${d.device_id}-z1" style="padding:10px;background:${d.relay_state?.z1!==false?'#2f9':'#f44'};color:#000;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">โซน 1</button>
-            <button onclick="toggleRelay('${d.device_id}','z2')" id="btn-${d.device_id}-z2" style="padding:10px;background:${d.relay_state?.z2!==false?'#2f9':'#f44'};color:#000;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">โซน 2</button>
-            <button onclick="toggleRelay('${d.device_id}','z3')" id="btn-${d.device_id}-z3" style="padding:10px;background:${d.relay_state?.z3!==false?'#2f9':'#f44'};color:#000;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">โซน 3</button>
-            <button onclick="toggleRelay('${d.device_id}','z4')" id="btn-${d.device_id}-z4" style="padding:10px;background:${d.relay_state?.z4!==false?'#2f9':'#f44'};color:#000;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">โซน 4</button>
-            <button onclick="toggleRelay('${d.device_id}','z5')" id="btn-${d.device_id}-z5" style="padding:10px;background:${d.relay_state?.z5!==false?'#2f9':'#f44'};color:#000;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">โซน 5</button>
-            <button onclick="toggleRelay('${d.device_id}','z6')" id="btn-${d.device_id}-z6" style="padding:10px;background:${d.relay_state?.z6!==false?'#2f9':'#f44'};color:#000;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">โซน 6</button>
+            ${[1,2,3,4,5,6].map(i=>{
+              const zone='z'+i; const actual=d.relay_state?.[zone];
+              const gpio=d.relay_gpio_levels?.[zone]||'UNKNOWN';
+              const label=actual===true?'ON':actual===false?'OFF':'UNKNOWN';
+              return '<div style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+'</b><br><small>บอร์ดรายงาน: '+label+'<br>GPIO: '+gpio+'</small><br>' +
+                '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',true)" style="margin:4px 2px;padding:6px;">ON</button>' +
+                '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',false)" style="margin:4px 2px;padding:6px;">OFF</button></div>';
+            }).join('')}
   </div>
 </div>
                 <b>📊 ตรวจสอบอุปกรณ์วัด</b>
@@ -1734,17 +1769,20 @@ function render(list){
     </div>
   `).join('');
 }
-async function toggleRelay(deviceId, zone) {
-  const res = await fetch(`/api/command?device_id=${deviceId}`);
-  const cmd = await res.json();
-  const newState = !cmd[zone];
-  await fetch('/api/command/set', {
+async function setRelay(deviceId, zone, state) {
+  const res = await fetch('/api/command/set', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({device_id:deviceId, zone:zone, state:newState})
+    body: JSON.stringify({device_id:deviceId, zone:zone, state:state})
   });
-  alert(`${zone.toUpperCase()} → ${newState?'✅ เปิดแล้ว':'❌ ปิดแล้ว'}`);
-  location.reload();
+  const result = await res.json();
+  if (!res.ok || !result.ok) {
+    alert('ส่งคำสั่งไม่สำเร็จ: ' + (result.error || res.status));
+    return;
+  }
+  alert(zone.toUpperCase() + ' รับคำสั่ง ' + (state ? 'ON' : 'OFF') + ' แล้ว — รอข้อมูลยืนยันจากบอร์ด');
+  await load();
 }
 load();
 document.getElementById('q').addEventListener('input', applyFilterAndRender);
@@ -1753,20 +1791,35 @@ setInterval(load, 5000);
 </body>
 </html>
 """)
+# Desired commands start OFF after every process start/restart. These are not
+# physical readbacks; confirmed states come only from fresh board telemetry.
 relay_state = {
-    "SAFE-001": {"z1": True, "z2": True, "z3": True, "z4": True, "z5": True, "z6": True},
-    "SAFE-001-BAK": {"z1": True, "z2": True, "z3": True, "z4": True, "z5": True, "z6": True},
+    "SAFE-001": {"z1": False, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False},
+    "SAFE-001-BAK": {"z1": False, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False},
 }
 @app.route("/api/command/set", methods=["POST"])
 def set_command():
-    data = request.get_json(force=True)
-    dev_id = data.get("device_id", "SAFE-001")
+    if "username" not in session:
+        return jsonify({"ok": False, "error": "AUTH_REQUIRED"}), 401
+    if session.get("cust_id") != "ALL":
+        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "INVALID_JSON"}), 400
+    dev_id = data.get("device_id")
     zone = data.get("zone")
-    state = data.get("state", True)
-    if dev_id in relay_state and zone in relay_state[dev_id]:
-        relay_state[dev_id][zone] = bool(state)
-        return jsonify({"ok": True, zone: state})
-    return jsonify({"ok": False, "error": "ไม่พบอุปกรณ์หรือโซน"}), 404
+    state = data.get("state")
+    if dev_id not in relay_state:
+        return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    if zone not in relay_state[dev_id]:
+        return jsonify({"ok": False, "error": "INVALID_ZONE"}), 400
+    if type(state) is not bool:
+        return jsonify({"ok": False, "error": "STATE_MUST_BE_BOOLEAN"}), 400
+    relay_state[dev_id][zone] = state
+    return jsonify({
+        "ok": True, "device_id": dev_id, "zone": zone,
+        "desired_state": state, "hardware_acknowledged": False
+    }), 202
 
 # --- API ส่งคำสั่งให้ ESP ---
 @app.route("/api/command", methods=["GET"])
@@ -1783,12 +1836,12 @@ def get_command():
     cmd_hash = hashlib.md5(hash_str.encode()).hexdigest()[:8]
     return jsonify({
         "cmd_hash": cmd_hash,
-        "z1": s.get("z1", True),
-        "z2": s.get("z2", True),
-        "z3": s.get("z3", True),
-        "z4": s.get("z4", True),
-        "z5": s.get("z5", True),
-        "z6": s.get("z6", True)
+        "z1": s.get("z1", False),
+        "z2": s.get("z2", False),
+        "z3": s.get("z3", False),
+        "z4": s.get("z4", False),
+        "z5": s.get("z5", False),
+        "z6": s.get("z6", False)
     })
   # --- API ส่งคำสั่งให้ ESP32 ด้วย Device Token ---
 @app.route("/api/device/command", methods=["GET"])
@@ -1813,12 +1866,12 @@ def get_device_command():
         "ok": True,
         "device_id": dev_id,
         "cmd_hash": cmd_hash,
-        "z1": s.get("z1", True),
-        "z2": s.get("z2", True),
-        "z3": s.get("z3", True),
-        "z4": s.get("z4", True),
-        "z5": s.get("z5", True),
-        "z6": s.get("z6", True)
+        "z1": s.get("z1", False),
+        "z2": s.get("z2", False),
+        "z3": s.get("z3", False),
+        "z4": s.get("z4", False),
+        "z5": s.get("z5", False),
+        "z6": s.get("z6", False)
     })  
 @app.route("/admin/test-email")
 def test_email():
