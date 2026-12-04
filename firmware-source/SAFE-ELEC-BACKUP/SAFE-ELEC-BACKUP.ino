@@ -1813,7 +1813,7 @@ void handleRoot() {
   html += "<div class='card'><h2>📡 เครื่องมือระบบ</h2>";
   html += "<a href='/scan' class='btn'>🔍 สแกนอุปกรณ์</a> <a href='/status' class='btn'>📊 ดูสถานะ</a> ";
   html += "<a href='/synccfg' class='btn'>🔄 ซิงค์ค่าเซิร์ฟเวอร์</a> <a href='/log' class='btn'>📝 Log</a> ";
-  html += "<a href='/update' class='btn'>⬆️ อัปเดต OTA</a> <a href='/estop' class='btn btn-red' onclick=\"return confirm('หยุดฉุกเฉิน: ปิดทุกวงจร?')\">🛑 E-STOP</a>";
+  html += "<a href='/estop' class='btn btn-red' onclick=\"return confirm('หยุดฉุกเฉิน: ปิดทุกวงจร?')\">🛑 E-STOP</a>";
   html += "</div></body></html>";
   server.send(200, "text/html", html);
 }
@@ -2090,8 +2090,6 @@ void setup() {
   server.on("/status", handleStatus);
   server.on("/log", handleLog);
   server.on("/estop", handleEstop);
-  server.on("/update", HTTP_GET, handleOtaForm);
-  server.on("/update", HTTP_POST, handleUpdateEnd, handleUpdate);
   server.onNotFound(handleNotFound);
   server.begin();
   Serial.println("[WEB] ✅ เว็บเซิร์ฟเวอร์เริ่มทำงาน");
