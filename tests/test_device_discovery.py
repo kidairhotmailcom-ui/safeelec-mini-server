@@ -37,6 +37,19 @@ class DeviceDiscoveryTests(unittest.TestCase):
         self.assertTrue({"SAFE-001", "SAFE-001-BAK"}.issubset(ids))
         sync_registry.assert_called_once_with(timeout=2)
 
+    @patch.object(main, "_latest_safe_elec_telemetry")
+    @patch.object(main, "_db_enabled", return_value=True)
+    @patch.object(main, "sync_safe_elec_device_registry")
+    def test_owner_registry_response_does_not_depend_on_per_device_telemetry_reads(
+        self, _sync_registry, _db_enabled, latest_telemetry
+    ):
+        self.login("admin", "ALL")
+        response = self.client.get("/api/devices")
+        self.assertEqual(response.status_code, 200)
+        ids = {device["device_id"] for device in response.get_json()}
+        self.assertTrue({"SAFE-001", "SAFE-001-BAK"}.issubset(ids))
+        latest_telemetry.assert_not_called()
+
     @patch.object(main, "_db_enabled", return_value=False)
     @patch.object(main, "sync_safe_elec_device_registry")
     def test_customer_scope_keeps_both_assigned_pair_devices_visible(self, _sync_registry, _db_enabled):
