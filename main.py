@@ -215,7 +215,7 @@ def _apply_dashboard_telemetry(device, row):
     _apply_relay_telemetry(device, payload)
     for key, value in payload.items():
         normalized_key = FIELD_MAP.get(str(key).lower().strip(), str(key).lower().strip())
-        if normalized_key in device and normalized_key not in ("sensors", "fault_list"):
+        if normalized_key in device and normalized_key not in ("sensors", "fault_list", "relay_state", "relay_gpio_levels"):
             device[normalized_key] = value
     for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
         if sensor_key not in payload:
@@ -671,7 +671,7 @@ def generate_excel_report():
         ws2.write(row, 15, "✅ ปกติ" if d.get("balance_3ph_ok") else "⚠️ ไม่สมดุล", fmt_center)
         ws2.write(row, 16, "✅ ปกติ" if d.get("z_balance_ok") else "⚠️ ไม่สมดุล", fmt_center)
         ws2.write(row, 17, d.get("power_status", "-"), fmt_center)
-        ws2.write(row, 18, "ON" if d.get("relay_state") else "OFF", fmt_center)
+        ws2.write(row, 18, "ON" if any(v is True for v in (d.get("relay_state") or {}).values()) else "OFF/UNKNOWN", fmt_center)
         ws2.write(row, 19, "ล็อก" if d.get("safety_lock") else "ปกติ", fmt_center)
 
     # ===== แผ่น 3: สถานะเซ็นเซอร์ =====
@@ -1305,7 +1305,7 @@ def receive():
     if not d:
         return jsonify({"ok": False, "error": f"ไม่พบอุปกรณ์: {dev_id}"}), 404
     for k, v in normalized.items():
-        if k in d and k not in ["sensors", "fault_list"]:
+        if k in d and k not in ["sensors", "fault_list", "relay_state", "relay_gpio_levels"]:
             d[k] = v
     _apply_relay_telemetry(d, normalized)
     # Copy sensor telemetry into the exact structure consumed by the dashboard
