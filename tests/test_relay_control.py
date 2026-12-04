@@ -103,6 +103,15 @@ class RelayControlTests(unittest.TestCase):
         self.assertIsNone(device["relay_state"]["z2"])
         self.assertIsNone(device["relay_gpio_levels"]["z2"])
 
+    def test_dashboard_uses_explicit_on_off_buttons_and_no_toggle(self):
+        self.login()
+        response = self.client.get("/dashboard")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        self.assertIn("setRelay(", html)
+        self.assertNotIn("toggleRelay(", html)
+        self.assertIn("UNKNOWN", html)
+
     def test_missing_or_stale_telemetry_never_claims_a_confirmed_relay_state(self):
         device = copy.deepcopy(main.TEMPLATE)
         main._apply_relay_telemetry(device, {"z_state_1": True, "z_gpio_level_1": "HIGH"})
