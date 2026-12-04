@@ -1378,42 +1378,10 @@ def get_devices():
             d for d in devices
             if str(d.get("customer_id", "")).strip() == my_cust
         ]
-    response_devices = []
-    for source_device in visible_devices:
-        device = copy.deepcopy(source_device)
-        if _db_enabled():
-            try:
-                latest = _latest_safe_elec_telemetry(device["device_id"], timeout=3)
-                _apply_dashboard_telemetry(device, latest)
-            except requests.RequestException as exc:
-                # Do not silently present worker-local values as current telemetry.
-                device["telemetry_status"] = "unavailable"
-                device["telemetry_received_at"] = None
-                device["telemetry_age_seconds"] = None
-                device["telemetry_stale"] = True
-                device["is_online"] = False
-                device["status_summary"] = "offline"
-                _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
-                device["telemetry_error"] = type(exc).__name__
-            except (TypeError, ValueError, KeyError) as exc:
-                device["telemetry_status"] = "unavailable"
-                device["telemetry_received_at"] = None
-                device["telemetry_age_seconds"] = None
-                device["telemetry_stale"] = True
-                device["is_online"] = False
-                device["status_summary"] = "offline"
-                _clear_dashboard_sensor_values(device, "อ่านข้อมูลไม่ได้")
-                device["telemetry_error"] = type(exc).__name__
-        else:
-            device["telemetry_status"] = "unverified"
-            device["telemetry_received_at"] = None
-            device["telemetry_age_seconds"] = None
-            device["telemetry_stale"] = True
-            device["is_online"] = False
-            device["status_summary"] = "offline"
-            _clear_dashboard_sensor_values(device, "ยังไม่ได้เชื่อมฐานข้อมูล")
-        response_devices.append(device)
-    response = jsonify(response_devices)
+    # Preserve the previously working dashboard contract: return the registry
+    # snapshot directly. Registry sync already hydrates last_seen/last_payload,
+    # so per-card telemetry queries must not block or suppress device discovery.
+    response = jsonify(visible_devices)
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     return response
