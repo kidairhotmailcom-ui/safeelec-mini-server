@@ -1917,7 +1917,7 @@ void handleRoot() {
   html += "<div class='card'><h2>📡 เครื่องมือระบบ</h2>";
   html += "<a href='/scan' class='btn'>🔍 สแกนอุปกรณ์</a> <a href='/status' class='btn'>📊 ดูสถานะ</a> ";
   html += "<a href='/synccfg' class='btn'>🔄 ซิงค์ค่าเซิร์ฟเวอร์</a> <a href='/log' class='btn'>📝 Log</a> ";
-  html += "<a href='/update' class='btn'>⬆️ อัปเดต OTA</a> <a href='/estop' class='btn btn-red' onclick=\"return confirm('หยุดฉุกเฉิน: ปิดทุกวงจร?')\">🛑 E-STOP</a>";
+  html += "<a href='/estop' class='btn btn-red' onclick=\"return confirm('หยุดฉุกเฉิน: ปิดทุกวงจร?')\">🛑 E-STOP</a>";
   html += "</div></body></html>";
   server.send(200, "text/html; charset=utf-8", html);
 }
@@ -2689,10 +2689,6 @@ void setup() {
   server.on("/status", handleStatus);
   server.on("/log", handleLog);
   server.on("/estop", handleEstop);
-  server.on("/update", HTTP_GET, handleOtaForm);
-  server.on("/update", HTTP_POST, handleUpdateEnd, handleUpdate);
-  server.on("/backup", HTTP_GET, handleBackupFlashPage);
-  server.on("/backup-flash", HTTP_POST, handleBackupFlashDone, handleBackupFlashUpload);
   server.on("/backup-sync-test", HTTP_POST, handleBackupSyncTest);
   server.onNotFound(handleNotFound);
   server.begin();
