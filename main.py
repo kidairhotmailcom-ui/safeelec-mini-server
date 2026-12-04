@@ -1936,19 +1936,7 @@ def test_email():
 # ระบบ OTA UPDATE — เริ่ม
 # ==================================================
 import os
-from flask import send_from_directory
 
-FIRMWARE_FOLDER = "firmware"
-os.makedirs(FIRMWARE_FOLDER, exist_ok=True)
-
-FIRMWARE_INFO = {
-    "version": "1.0.0",
-    "filename": "firmware_v1.0.0.bin",
-    "release_date": "2026-10-17",
-    "changelog": "- เวอร์ชันเริ่มต้นระบบ OTA\n- รองรับอุปกรณ์หลัก-สำรอง"
-}
-
-device_ota_status = {}
 
 @app.route("/api/ota/check", methods=["GET"])
 def ota_check():
@@ -1984,86 +1972,13 @@ def ota_status():
 
 @app.route("/ota")
 def ota_page():
+    # Firmware upload and approval belong to the JARVIS Owner Command Center.
+    # Keep old bookmarks harmless: authenticated customers return to their dashboard.
     if "username" not in session:
         return redirect("/login")
-    return render_template_string("""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>จัดการอัปเดตเฟิร์มแวร์ OTA</title>
-        <style>
-            body { font-family: sans-serif; padding: 20px; max-width: 900px; margin: 0 auto; background: #0f1629; color: #fff; }
-            h1 { color: #6cf; }
-            .box { background: #1a2342; padding: 16px; border-radius: 12px; margin: 12px 0; border: 1px solid #2a3b63; }
-            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-            th, td { padding: 10px; text-align: left; border-bottom: 1px solid #2a3b63; }
-            th { background: #1e2b4d; color: #94ccff; }
-            .ok { color: #4f9; }
-            .pending { color: #fa4; }
-            .fail { color: #f44; }
-            pre { background: #0f1f3f; padding: 10px; border-radius: 6px; white-space: pre-wrap; }
-            code { background: #0f1f3f; padding: 2px 6px; border-radius: 4px; color: #94d4ff; }
-        </style>
-    </head>
-    <body>
-        <h1>🔧 ระบบจัดการอัปเดตเฟิร์มแวร์ (OTA)</h1>
+    return redirect("/dashboard")
 
-        <div class="box">
-            <h3>📦 เวอร์ชันล่าสุด ปัจจุบัน</h3>
-            <p><strong>เวอร์ชัน:</strong> {{ info.version }}</p>
-            <p><strong>ไฟล์:</strong> <code>{{ info.filename }}</code></p>
-            <p><strong>วันที่เผยแพร่:</strong> {{ info.release_date }}</p>
-            <p><strong>รายการเปลี่ยนแปลง:</strong></p>
-            <pre>{{ info.changelog }}</pre>
-        </div>
 
-        <div class="box">
-            <h3>📊 สถานะอุปกรณ์</h3>
-            <p>อุปกรณ์ทั้งหมด: {{ devices|length }} เครื่อง</p>
-            <table>
-                <tr>
-                    <th>รหัสอุปกรณ์</th>
-                    <th>เวอร์ชันปัจจุบัน</th>
-                    <th>สถานะ</th>
-                    <th>ตรวจสอบล่าสุด</th>
-                </tr>
-                {% for id, d in devices.items() %}
-                <tr>
-                    <td>{{ id }}</td>
-                    <td>v{{ d.current_version }}</td>
-                    <td>
-                        {% if d.status == 'up_to_date' %}
-                        <span class="ok">✅ ทันสมัย</span>
-                        {% elif d.status == 'pending' %}
-                        <span class="pending">⏳ รออัปเดต</span>
-                        {% elif d.status == 'success' %}
-                        <span class="ok">✅ อัปเดตสำเร็จ</span>
-                        {% elif d.status == 'failed' %}
-                        <span class="fail">❌ อัปเดตไม่สำเร็จ</span>
-                        {% else %}
-                        {{ d.status }}
-                        {% endif %}
-                    </td>
-                    <td>{{ d.last_check or '-' }}</td>
-                </tr>
-                {% else %}
-                <tr><td colspan="4" style="text-align:center; color:#8ac;">ยังไม่มีอุปกรณ์เชื่อมต่อ</td></tr>
-                {% endfor %}
-            </table>
-        </div>
-
-        <div class="box">
-            <h3>🔒 Firmware OTA ผ่าน JARVIS</h3>
-            <p>การอัปโหลดและอนุมัติ Firmware ต้องดำเนินการผ่าน PETCHNIKKA JARVIS CORE เท่านั้น</p>
-            <p>ระบบจะตรวจลายเซ็น ES256, Device ID, Role, Nonce, วันหมดอายุ และ SHA-256 ก่อนอนุญาตให้บอร์ดดาวน์โหลด</p>
-            <p><a href="https://petchnikka-jarvis-core.onrender.com/command-center" target="_blank" rel="noopener">เปิด JARVIS Command Center</a></p>
-        </div>
-    </body>
-    </html>
-    """, info=FIRMWARE_INFO, devices=device_ota_status)
-# ==================================================
-# สิ้นสุดระบบ OTA UPDATE
 # ==================================================
 
 # ==================================================
