@@ -1063,9 +1063,9 @@ def _summarize_iot_core_device_pair(device_rows):
     }
 
 
-def _summarize_product_bindings(device_rows):
-    """Report explicit product associations; duplicates and missing keys fail closed."""
-    required_products = ("safe_elec", "auto_iot_pro")
+def _summarize_product_bindings(device_rows, required_products=("auto_iot_pro",)):
+    """Validate this project's own product association; do not require cross-product enrollment."""
+    required_products = tuple(required_products)
     per_device = {}
     for index, row in enumerate(device_rows):
         raw_key = row.get("device_key")
@@ -1096,13 +1096,23 @@ def _summarize_product_bindings(device_rows):
 
 def load_auto_iot_core_snapshot():
     """Read the shared IoT Core project/device registry without SAFE-ELEC field mapping."""
-    project_key = os.environ.get("IOT_PROJECT_KEY", "").strip()
+    # AUTO IoT PRO must use its own project key. Never reuse SAFE-ELEC's
+    # project or the legacy shared IOT_PROJECT_KEY.
+    project_key = os.environ.get("AUTO_IOT_PROJECT_KEY", "").strip()
     if not _db_enabled() or not project_key:
         return {
             "configured": False, "connected": False,
             "reason": "IOT_CORE_ENVIRONMENT_NOT_CONFIGURED",
             "project_key": None, "project_status": None,
             "devices": [], "device_pair": {"status": "unconfigured"}
+        }
+    if project_key == SAFE_ELEC_PROJECT_KEY:
+        return {
+            "configured": True, "connected": False,
+            "reason": "AUTO_IOT_PROJECT_SCOPE_CONFLICT",
+            "project_key": project_key, "project_status": None,
+            "devices": [], "device_pair": {"status": "unconfigured"},
+            "product_bindings": {"status": "unavailable"},
         }
     try:
         project_response = requests.get(
@@ -1198,7 +1208,9 @@ def load_auto_iot_core_snapshot():
             "project_status": iot_project.get("status"),
             "devices": device_rows,
             "device_pair": _summarize_iot_core_device_pair(device_rows),
-            "product_bindings": _summarize_product_bindings(device_rows),
+            "product_bindings": _summarize_product_bindings(
+                device_rows, required_products=("auto_iot_pro",)
+            ),
         }
     except Exception as exc:
         print(f"[AUTO_IOT] read-only Core lookup failed: {type(exc).__name__}")
