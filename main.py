@@ -1690,6 +1690,17 @@ def logout():
 def dashboard():
     if "username" not in session:
         return redirect("/login")
+    username = str(session.get("username", "")).strip()
+    customer_scope = str(session.get("cust_id") or USER_DB.get(username, {}).get("customer_id") or "").strip()
+    if customer_scope == "ALL":
+        initial_devices = list(devices)
+    elif customer_scope:
+        initial_devices = [
+            device for device in devices
+            if str(device.get("customer_id", "")).strip() == customer_scope
+        ]
+    else:
+        initial_devices = []
     return render_template_string("""
 <!DOCTYPE html>
 <html lang="th">
@@ -1761,7 +1772,20 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
   </div>
   <div id="result-info" class="result-info"></div>
 </div>
-<div id="list"></div>
+<div id="list">
+  {% if initial_devices %}
+    {% for device in initial_devices %}
+    <div class="card {{ 'online' if device.get('is_online') else 'offline' }}">
+      <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}</div>
+      <div class="meta">{{ device.get('site_name', '-') }} · ลูกค้า {{ device.get('customer_id', '-') }} · {{ device.get('province', '-') }}</div>
+      <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b> · Firmware: {{ device.get('firmware_version', '-') or '-' }}</div>
+      <div class="row">รับข้อมูลล่าสุด: {{ device.get('last_updated', '-') or '-' }}</div>
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="no-result">กำลังโหลดทะเบียนอุปกรณ์จากระบบ...</div>
+  {% endif %}
+</div>
 <script>
 let all = [];
 let currentView = 'mini';
@@ -2000,7 +2024,7 @@ setInterval(load, 10000);
 </script>
 </body>
 </html>
-""")
+""", initial_devices=initial_devices)
 # Desired commands start OFF after every process start/restart. These are not
 # physical readbacks; confirmed states come only from fresh board telemetry.
 relay_state = {
