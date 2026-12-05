@@ -18,6 +18,12 @@ class FakeResponse:
 
 
 class MissingTelemetryTests(unittest.TestCase):
+    def setUp(self):
+        self.original_devices = copy.deepcopy(main.devices)
+
+    def tearDown(self):
+        main.devices[:] = self.original_devices
+
     def test_template_does_not_claim_nominal_sensor_values_before_telemetry(self):
         device = copy.deepcopy(main.TEMPLATE)
         self.assertIsNone(device["v_l1_l2"])
