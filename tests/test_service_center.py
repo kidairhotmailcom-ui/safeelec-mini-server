@@ -12,7 +12,7 @@ class ServiceCenterTests(unittest.TestCase):
  def customer(self):
   with self.client.session_transaction() as s:s.update(username="cust0891",cust_id="CUST-0891",name="Customer")
  def technician(self):
-  with self.client.session_transaction() as s:s.update(username="tech01",cust_id="ALL",service_staff_role="technician",name="Tech",cust_id="STAFF")
+  with self.client.session_transaction() as s:s.update(username="tech01",cust_id="STAFF",service_staff_role="technician",name="Tech")
  def admin(self):
   with self.client.session_transaction() as s:s.update(username="admin",cust_id="ALL",name="Admin")
  def test_customer_ticket_uses_session_tenant_not_payload(self):
