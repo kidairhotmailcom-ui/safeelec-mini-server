@@ -38,14 +38,35 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertFalse(main.relay_state["SAFE-001"]["z1"])
 
-    def test_command_write_requires_owner_scope(self):
-        self.login(username="customer", customer_id="CUST-0891")
-        response = self.client.post(
-            "/api/command/set",
-            json={"device_id": "SAFE-001", "zone": "z1", "state": True},
-        )
-        self.assertEqual(response.status_code, 403)
-        self.assertFalse(main.relay_state["SAFE-001"]["z1"])
+    def test_command_write_rejects_device_outside_owner_scope(self):
+        foreign_device_id = "SAFE-TEST-OTHER-TENANT"
+        foreign_device = copy.deepcopy(main.TEMPLATE)
+        foreign_device.update({
+            "device_id": foreign_device_id,
+            "customer_id": "CUST-0002",
+        })
+        main.devices.append(foreign_device)
+        main.relay_state[foreign_device_id] = {
+            f"z{i}": False for i in range(1, 7)
+        }
+        try:
+            self.login(username="customer", customer_id="CUST-0891")
+            response = self.client.post(
+                "/api/command/set",
+                json={"device_id": foreign_device_id, "zone": "z1", "state": True},
+            )
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(
+                response.get_json()["error"],
+                "DEVICE_OUTSIDE_CUSTOMER_SCOPE",
+            )
+            self.assertFalse(main.relay_state[foreign_device_id]["z1"])
+        finally:
+            main.devices[:] = [
+                device for device in main.devices
+                if device.get("device_id") != foreign_device_id
+            ]
+            main.relay_state.pop(foreign_device_id, None)
 
     def test_explicit_on_off_changes_only_requested_device_and_zone(self):
         self.login()
