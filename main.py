@@ -1821,7 +1821,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 .item{padding:8px 10px;border-radius:6px;background:#1e2b4d;font-size:13px}
 .hidden{display:none !important}
 .no-result{text-align:center;padding:40px 20px;color:#8ac}
-.relay-actions{display:flex;gap:8px;margin-top:8px}.relay-btn{flex:1;min-height:40px;border:0;border-radius:8px;font-weight:800;font-size:14px;cursor:pointer;color:#fff}.relay-btn.on{background:#16a34a;box-shadow:inset 0 0 0 1px #4ade80}.relay-btn.off{background:#dc2626;box-shadow:inset 0 0 0 1px #f87171}.relay-btn:disabled{opacity:.55;cursor:wait}.relay-status{font-size:12px;margin-top:6px;color:#cbd5e1}.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
+.relay-actions{display:flex;gap:8px;margin-top:8px}.relay-btn{flex:1;min-height:40px;border:0;border-radius:8px;font-weight:800;font-size:14px;cursor:pointer;color:#fff}.relay-btn.on{background:#16a34a;box-shadow:inset 0 0 0 1px #4ade80}.relay-btn.off{background:#dc2626;box-shadow:inset 0 0 0 1px #f87171}.relay-btn:disabled{opacity:.55;cursor:wait}.relay-status{font-size:12px;margin-top:6px;color:#cbd5e1}.zone-label-input{display:block;width:100%;margin:7px 0;padding:8px;border:1px solid #52678e;border-radius:6px;background:#101a31;color:#fff}.save-zone-label{padding:7px 10px;border:0;border-radius:6px;background:#2f9;color:#032;font-weight:700;cursor:pointer}.save-zone-label:disabled{opacity:.6}.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
 </style>
 </head>
 <body>
@@ -1846,7 +1846,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 <div id="list">
   {% if initial_devices %}
     {% for device in initial_devices %}
-    <div class="card {{ 'online' if device.get('is_online') else 'offline' }}">
+    <div class="card {{ 'online' if device.get('is_online') else 'offline' }}" data-customer-id="{{ device.get('customer_id', '') }}">
       <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}{% if device.get('role') == 'MASTER' %}<span class="badge badge-master">ตัวหลัก</span>{% elif device.get('role') == 'BACKUP' %}<span class="badge badge-backup">สำรอง</span>{% endif %}</div>
       <div class="meta">{{ device.get('site_name', '-') }}{% if is_admin %} · ลูกค้า {{ device.get('customer_id', '-') }}{% endif %} · {{ device.get('province', '-') }}</div>
       <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b></div>
