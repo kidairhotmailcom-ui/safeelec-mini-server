@@ -2123,7 +2123,6 @@ function render(list){
           </div>
         </div>
       </div>
-    </div>
         <div class="section customer-entry-section">
         <b>📝 แบบฟอร์มบันทึกข้อมูลของลูกค้า</b>
         <form class="customer-entry-form" data-device-id="${escapeHtml(d.device_id)}" onsubmit="saveCustomerEntry(event,this)">
@@ -2141,6 +2140,10 @@ function render(list){
       </div>
     </div>
   `).join('');
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,10);
+  document.querySelectorAll('.customer-entry-form [name="entry_date"]').forEach(input => {
+    if (!input.value) input.value = today;
+  });
   list.forEach(d => loadCustomerEntries(d.device_id));
 }
 
@@ -2194,7 +2197,7 @@ async function saveCustomerEntry(event, form){
     message.textContent = 'บันทึกข้อมูลเรียบร้อยแล้ว';
     form.reset();
     const dateInput = form.querySelector('[name="entry_date"]');
-    if (dateInput) dateInput.value = new Date().toLocaleDateString('en-CA');
+    if (dateInput) dateInput.value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,10);
     await loadCustomerEntries(payload.device_id);
   } catch (error) {
     message.textContent = 'บันทึกไม่สำเร็จ: ' + (error.message || error);
