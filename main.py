@@ -333,6 +333,9 @@ def enforce_utf8_html(response):
 app.secret_key = os.environ.get("SECRET_KEY", "SAFE-ELEC-2026-SECRET-KEY-CHANGE-ME-PLEASE")
 CORS(app, supports_credentials=True)
 
+from service_center import service_center_bp
+app.register_blueprint(service_center_bp)
+
 USER_DB = {
     "admin": {"password": "123456", "name": "ผู้ดูแลระบบ", "customer_id": "ALL"},
     "cust0891": {"password": "123456", "name": "อาคารหลัก ขอนแก่น", "customer_id": "CUST-0891"},
@@ -1501,10 +1504,30 @@ def get_devices():
         except Exception as exc:
             print(f"[SAFE_ELEC] relay command state unavailable: {type(exc).__name__}")
             device["relay_command_state"] = None
-    # Preserve the previously working dashboard contract: return the registry
-    # snapshot directly. Registry sync already hydrates last_seen/last_payload,
-    # so per-card telemetry queries must not block or suppress device discovery.
-    response = jsonify(visible_devices)
+    # Customer sessions receive a strict display allowlist. Raw telemetry, IP/network,
+    # firmware metadata, GPIO readback and internal diagnostic fields stay server-side.
+    if my_cust == "ALL":
+        dashboard_devices = visible_devices
+    else:
+        customer_fields = {
+            "device_id", "site_name", "province", "customer_id", "is_online",
+            "status_summary", "last_updated", "telemetry_status", "telemetry_age_seconds",
+            "role", "backup_active", "partner_online", "fault_list", "sensors",
+            "relay_state", "relay_command_state", "current_temp", "humidity",
+            "power_status", "wiring_fault", "critical_shutdown", "v_l1_l2",
+            "v_l2_l3", "v_l3_l1", "a_l1", "a_l2", "a_l3", "power_kw",
+            "gnd_resistance_ohm", "gnd_voltage_v"
+        }
+        dashboard_devices = []
+        for device in visible_devices:
+            safe_device = {key: value for key, value in device.items() if key in customer_fields}
+            if isinstance(safe_device.get("sensors"), dict):
+                safe_device["sensors"] = {
+                    key: value for key, value in safe_device["sensors"].items()
+                    if key in {"sens_temp", "sens_current", "sens_volt", "sens_ground"}
+                }
+            dashboard_devices.append(safe_device)
+    response = jsonify(dashboard_devices)
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     return response
@@ -1842,12 +1865,12 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 </div>
 <div class="tabs">
   <div class="tab active mini" id="tab-mini" onclick="setView('mini')">🟢 มินิ</div>
-  <div class="tab inactive full" id="tab-full" onclick="setView('full')">🔵 เต็มระบบ</div>
+  <a class="tab inactive full" id="tab-full" href="/service-center" style="text-decoration:none;color:#8ac">🎧 ศูนย์บริการ</a>
 </div>
 <div class="search-box">
   <div class="search-input-wrap">
     <span class="search-icon">🔍</span>
-    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ ลูกค้า IP เซ็นเซอร์ ค่าไฟ หรือชื่อโซน...">
+    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ สถานะ เซ็นเซอร์ ค่าไฟ หรือชื่อโซน...">
   </div>
   <div id="result-info" class="result-info"></div>
 </div>
@@ -1966,6 +1989,7 @@ function telemetryLabel(d){
   return '⚪ ยังยืนยันเวลาข้อมูลไม่ได้';
 }
 function setView(view){
+  if(view==='full'){ window.location.href='/service-center'; return; }
   currentView = view;
   document.getElementById('tab-mini').className = view==='mini'?'tab active mini':'tab inactive';
   document.getElementById('tab-full').className = view==='full'?'tab active full':'tab inactive';
