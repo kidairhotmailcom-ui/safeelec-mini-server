@@ -170,6 +170,7 @@ class RelayControlTests(unittest.TestCase):
         pending = [
             {"id": "match", "command_payload": {"zone": "z1", "state": True}},
             {"id": "mismatch", "command_payload": {"zone": "z2", "state": True}},
+            {"id": "gpio-mismatch", "command_payload": {"zone": "z3", "state": False}},
         ]
         get_response = type("Response", (), {
             "raise_for_status": lambda self: None,
@@ -182,7 +183,11 @@ class RelayControlTests(unittest.TestCase):
              patch("main.requests.get", return_value=get_response), \
              patch("main.requests.patch", return_value=patch_response) as patch_request:
             main._acknowledge_safe_elec_relay_commands(
-                "SAFE-001", {"z_state_1": True, "z_state_2": False},
+                "SAFE-001", {
+                    "z_state_1": True, "z_gpio_level_1": "HIGH",
+                    "z_state_2": False, "z_gpio_level_2": "LOW",
+                    "z_state_3": False, "z_gpio_level_3": "HIGH",
+                },
                 main.datetime.now().astimezone(),
             )
 
