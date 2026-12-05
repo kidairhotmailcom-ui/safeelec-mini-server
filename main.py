@@ -269,8 +269,10 @@ def _apply_dashboard_telemetry(device, row):
         device["telemetry_age_seconds"] = round(age, 1)
         device["telemetry_stale"] = age >= CONFIG["STANDARD"]["OFFLINE_SEC"]
         device["telemetry_status"] = "stale" if device["telemetry_stale"] else "live"
-        device["last_seen"] = received_dt
-        device["last_updated"] = received_dt.astimezone().strftime("%H:%M:%S")
+        # Keep the dashboard's legacy local-naive datetime contract used by update_online().
+        local_seen = received_dt.astimezone().replace(tzinfo=None)
+        device["last_seen"] = local_seen
+        device["last_updated"] = local_seen.strftime("%H:%M:%S")
         device["is_online"] = not device["telemetry_stale"]
         if device["telemetry_stale"]:
             _clear_relay_telemetry(device)
