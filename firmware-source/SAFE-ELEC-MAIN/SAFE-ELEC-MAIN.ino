@@ -2288,7 +2288,7 @@ bool backupEnterRomBootloader() {
 
   // Physical link: MASTER TX->BACKUP RX; MASTER RX->BACKUP TX; GND->GND.
   // GPIO0->GPIO0 direct open-drain; RST/EN uses PC817 driven by SR3 Q6.
-  Serial.printf("[BAK-ROM] LINK TX=BOARD_TX RX=BOARD_RX baud=%lu BOOT=GPIO%d-DIRECT RST=SR3_Q%d\\n",
+  Serial.printf("[BAK-ROM] LINK TX=BOARD_TX RX=BOARD_RX baud=%lu BOOT=GPIO%d-DIRECT RST=SR3_Q%d\n",
                 (unsigned long)BACKUP_UART_BAUD,
                 BACKUP_BOOT_CTRL_PIN, BACKUP_EN_CTRL_SR3);
   backupBootAssert();  // BACKUP GPIO0 LOW
