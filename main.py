@@ -11,6 +11,7 @@ import os
 import json  
 import hmac
 import hashlib
+import math
 import time
 from functools import wraps
 
@@ -94,20 +95,13 @@ def sync_safe_elec_device_registry(timeout=8):
             dev["site_name"]=row.get("site_name") or key; dev["province"]=row.get("province") or ""
             dev["site_type"]=row.get("site_type") or ""
             dev["role"]="MASTER" if dev["site_type"]=="main" else "BACKUP" if dev["site_type"]=="backup" else "STANDALONE"
-            for field,value in (row.get("last_payload") or {}).items():
-                if field in dev and field not in ("sensors","fault_list"): dev[field]=value
+            # Rehydrate nested sensor and relay state from persisted telemetry after process restarts.
             seen=row.get("last_seen")
             if seen:
-                try:
-                    parsed=datetime.fromisoformat(str(seen).replace("Z","+00:00"))
-                    if parsed.tzinfo: parsed=parsed.astimezone().replace(tzinfo=None)
-                    dev["last_seen"]=parsed; dev["last_updated"]=parsed.strftime("%H:%M:%S")
-                    online_now=(datetime.now()-parsed).total_seconds()<CONFIG["STANDARD"]["OFFLINE_SEC"]
-                    dev["is_online"]=online_now
-                except (TypeError,ValueError):
-                    online_now=False; dev["is_online"]=False
+                _apply_dashboard_telemetry(dev, {"payload": row.get("last_payload") or {}, "received_at": seen})
             else:
-                dev["last_seen"]=None; online_now=False; dev["is_online"]=False
+                _apply_dashboard_telemetry(dev, None)
+            online_now=bool(dev.get("is_online"))
             if bool(row.get("is_online")) != online_now:
                 try:
                     requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
@@ -160,10 +154,36 @@ def _latest_safe_elec_telemetry(device_key, timeout=8):
     return rows[0] if rows else None
 
 
+def _is_finite_measurement(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+_DASHBOARD_MEASUREMENT_FIELDS = (
+    "current_temp", "humidity", "v_l1_l2", "v_l2_l3", "v_l3_l1",
+    "a_l1", "a_l2", "a_l3", "a_n", "power_kw",
+    "z1_v", "z1_a", "z1_w", "z2_v", "z2_a", "z2_w",
+    "z3_v", "z3_a", "z3_w", "z4_v", "z4_a", "z4_w",
+    "z5_v", "z5_a", "z5_w", "z6_v", "z6_a", "z6_w",
+    "z_total_a", "gnd_resistance_ohm", "gnd_voltage_v",
+)
+_DASHBOARD_MEASUREMENT_FLAGS = ("balance_3ph_ok", "z_balance_ok", "gnd_system_ok")
+_DASHBOARD_SENSOR_KEYS = (
+    "temp", "humidity", "v_l1_l2", "v_l2_l3", "v_l3_l1",
+    "a_l1", "a_l2", "a_l3", "z1_v", "z1_a", "z2_v", "z2_a", "z3_v", "z3_a",
+    "gnd_resist", "gnd_volt", "sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground",
+)
+
+
 def _clear_dashboard_sensor_values(device, label="ไม่มีข้อมูล"):
-    """Never expose cached sensor readings when telemetry is not current."""
+    """Clear measurements and quality flags when no current value is available."""
+    for field in _DASHBOARD_MEASUREMENT_FIELDS:
+        if field in device:
+            device[field] = None
+    for field in _DASHBOARD_MEASUREMENT_FLAGS:
+        if field in device:
+            device[field] = None
     sensors = device.get("sensors") or {}
-    for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
+    for sensor_key in _DASHBOARD_SENSOR_KEYS:
         sensor = sensors.get(sensor_key)
         if isinstance(sensor, dict):
             sensor["value"] = label
@@ -199,7 +219,7 @@ def _apply_relay_telemetry(device, payload):
 
 
 def _apply_dashboard_telemetry(device, row):
-    """Overlay one database snapshot onto a response copy; never mutate process-global state."""
+    """Overlay one authoritative DB snapshot; omitted fields remain UNKNOWN."""
     if not row:
         device["telemetry_status"] = "no_data"
         device["telemetry_received_at"] = None
@@ -207,8 +227,13 @@ def _apply_dashboard_telemetry(device, row):
         device["telemetry_stale"] = True
         device["is_online"] = False
         device["status_summary"] = "offline"
+        device["last_seen"] = None
+        device["last_updated"] = "-"
         _clear_dashboard_sensor_values(device, "ยังไม่มีข้อมูล")
+        _clear_relay_telemetry(device)
         return
+
+    _clear_dashboard_sensor_values(device, "รอข้อมูล")
     payload = row.get("payload") or {}
     if not isinstance(payload, dict):
         payload = {}
@@ -219,18 +244,18 @@ def _apply_dashboard_telemetry(device, row):
             device[normalized_key] = value
     for sensor_key in ("sens_current", "sens_temp", "sens_volt", "sens_heat", "sens_ground"):
         if sensor_key not in payload:
-            device["sensors"][sensor_key]["value"] = "รอข้อมูล"
-            device["sensors"][sensor_key]["ok"] = None
             continue
         value = payload[sensor_key]
-        if isinstance(value, bool) or isinstance(value, (int, float)):
+        if isinstance(value, bool):
+            device["sensors"][sensor_key]["value"] = value
+        elif _is_finite_measurement(value):
             device["sensors"][sensor_key]["value"] = value
         elif value is None or value == "":
             device["sensors"][sensor_key]["value"] = "รอข้อมูล"
         else:
-            # Keep firmware-formatted values (for example, "28.9 °C") intact.
             try:
-                device["sensors"][sensor_key]["value"] = float(str(value).strip())
+                numeric_value = float(str(value).strip())
+                device["sensors"][sensor_key]["value"] = numeric_value if math.isfinite(numeric_value) else value
             except (TypeError, ValueError):
                 device["sensors"][sensor_key]["value"] = value
 
@@ -250,17 +275,16 @@ def _apply_dashboard_telemetry(device, row):
         if device["telemetry_stale"]:
             _clear_relay_telemetry(device)
             device["status_summary"] = "offline"
-            # The last database row is historical once it exceeds OFFLINE_SEC.
-            # Do not display its numeric sensor values as if they were current.
             _clear_dashboard_sensor_values(device, "ข้อมูลหมดอายุ")
     except (TypeError, ValueError):
         _clear_relay_telemetry(device)
+        device["last_seen"] = None
+        device["last_updated"] = "-"
         device["telemetry_age_seconds"] = None
         device["telemetry_stale"] = True
         device["telemetry_status"] = "unavailable"
         device["is_online"] = False
         _clear_dashboard_sensor_values(device, "ไม่สามารถยืนยันข้อมูล")
-
 
 def device_api_required(fn):
     @wraps(fn)
@@ -397,41 +421,41 @@ TEMPLATE = {
     "last_alert_sent": None,
     "role": "UNKNOWN", "is_master": False,
     "backup_active": False, "partner_online": True, "partner_id": "",
-    "current_temp": 0.0, "humidity": 0.0, "power_status": "MAIN AC",
+    "current_temp": None, "humidity": None, "power_status": "MAIN AC",
     "wiring_fault": False, "critical_shutdown": False,
     "relay_state": {"z1": None, "z2": None, "z3": None, "z4": None, "z5": None, "z6": None},
     "relay_gpio_levels": {"z1": None, "z2": None, "z3": None, "z4": None, "z5": None, "z6": None}, "safety_lock": False,
-    "v_l1_l2": 380.0, "v_l2_l3": 380.0, "v_l3_l1": 380.0,
-    "a_l1": 0.0, "a_l2": 0.0, "a_l3": 0.0, "a_n": 0.0,
-    "power_kw": 0.0, "balance_3ph_ok": True,
-    "z1_v": 220.0, "z1_a": 0.0, "z1_w": 0.0,
-    "z2_v": 220.0, "z2_a": 0.0, "z2_w": 0.0,
-    "z3_v": 220.0, "z3_a": 0.0, "z3_w": 0.0,
-    "z4_v": 220.0, "z4_a": 0.0, "z4_w": 0.0,   # ✅ เพิ่ม
-    "z5_v": 220.0, "z5_a": 0.0, "z5_w": 0.0,   # ✅ เพิ่ม
-    "z6_v": 220.0, "z6_a": 0.0, "z6_w": 0.0,  
-    "z_total_a": 0.0, "z_balance_ok": True,
-    "gnd_resistance_ohm": 0.0, "gnd_voltage_v": 0.0, "gnd_system_ok": True,
+    "v_l1_l2": None, "v_l2_l3": None, "v_l3_l1": None,
+    "a_l1": None, "a_l2": None, "a_l3": None, "a_n": None,
+    "power_kw": None, "balance_3ph_ok": None,
+    "z1_v": None, "z1_a": None, "z1_w": None,
+    "z2_v": None, "z2_a": None, "z2_w": None,
+    "z3_v": None, "z3_a": None, "z3_w": None,
+    "z4_v": None, "z4_a": None, "z4_w": None,
+    "z5_v": None, "z5_a": None, "z5_w": None,
+    "z6_v": None, "z6_a": None, "z6_w": None,
+    "z_total_a": None, "z_balance_ok": None,
+    "gnd_resistance_ohm": None, "gnd_voltage_v": None, "gnd_system_ok": None,
     "sensors": {
-        "temp": {"name": "อุณหภูมิตู้", "value": 0.0, "ok": None},
-        "humidity": {"name": "ความชื้น", "value": 0.0, "ok": None},
+        "temp": {"name": "อุณหภูมิตู้", "value": None, "ok": None},
+        "humidity": {"name": "ความชื้น", "value": None, "ok": None},
         "comm": {"name": "สื่อสาร", "value": "ไม่เชื่อมต่อ", "ok": None},
         "psu": {"name": "แหล่งจ่ายภายใน", "value": "ตรวจสอบ", "ok": None},
         "esp": {"name": "อุปกรณ์ ESP", "value": "ไม่เชื่อมต่อ", "ok": None},
-        "v_l1_l2": {"name": "แรงดัน L1-L2", "value": 0.0, "ok": None},
-        "v_l2_l3": {"name": "แรงดัน L2-L3", "value": 0.0, "ok": None},
-        "v_l3_l1": {"name": "แรงดัน L3-L1", "value": 0.0, "ok": None},
-        "a_l1": {"name": "กระแสเฟส 1", "value": 0.0, "ok": None},
-        "a_l2": {"name": "กระแสเฟส 2", "value": 0.0, "ok": None},
-        "a_l3": {"name": "กระแสเฟส 3", "value": 0.0, "ok": None},
-        "z1_v": {"name": "โซน1 แรงดัน", "value": 0.0, "ok": None},
-        "z1_a": {"name": "โซน1 กระแส", "value": 0.0, "ok": None},
-        "z2_v": {"name": "โซน2 แรงดัน", "value": 0.0, "ok": None},
-        "z2_a": {"name": "โซน2 กระแส", "value": 0.0, "ok": None},
-        "z3_v": {"name": "โซน3 แรงดัน", "value": 0.0, "ok": None},
-        "z3_a": {"name": "โซน3 กระแส", "value": 0.0, "ok": None},
-        "gnd_resist": {"name": "กราวด์-ความต้านทาน", "value": 0.0, "unit": "Ω", "ok": None},
-        "gnd_volt": {"name": "กราวด์-แรงดันรั่ว", "value": 0.0, "unit": "V", "ok": None},
+        "v_l1_l2": {"name": "แรงดัน L1-L2", "value": None, "ok": None},
+        "v_l2_l3": {"name": "แรงดัน L2-L3", "value": None, "ok": None},
+        "v_l3_l1": {"name": "แรงดัน L3-L1", "value": None, "ok": None},
+        "a_l1": {"name": "กระแสเฟส 1", "value": None, "ok": None},
+        "a_l2": {"name": "กระแสเฟส 2", "value": None, "ok": None},
+        "a_l3": {"name": "กระแสเฟส 3", "value": None, "ok": None},
+        "z1_v": {"name": "โซน1 แรงดัน", "value": None, "ok": None},
+        "z1_a": {"name": "โซน1 กระแส", "value": None, "ok": None},
+        "z2_v": {"name": "โซน2 แรงดัน", "value": None, "ok": None},
+        "z2_a": {"name": "โซน2 กระแส", "value": None, "ok": None},
+        "z3_v": {"name": "โซน3 แรงดัน", "value": None, "ok": None},
+        "z3_a": {"name": "โซน3 กระแส", "value": None, "ok": None},
+        "gnd_resist": {"name": "กราวด์-ความต้านทาน", "value": None, "unit": "Ω", "ok": None},
+        "gnd_volt": {"name": "กราวด์-แรงดันรั่ว", "value": None, "unit": "V", "ok": None},
         "dualmode": {"name": "ระบบคู่ขนาน", "value": "รอข้อมูล", "ok": None},
         "sens_current": {"name": "เซ็นเซอร์กระแส", "value": "รอข้อมูล", "ok": None},
         "sens_temp": {"name": "เซ็นเซอร์อุณหภูมิ", "value": "รอข้อมูล", "unit": "°C", "ok": None},
@@ -703,38 +727,48 @@ def generate_excel_report():
 def check_ground(dev):
     S = CONFIG["STANDARD"]
     faults = []
-    gr = dev["gnd_resistance_ohm"]
-    dev["sensors"]["gnd_resist"]["value"] = gr
-    if gr <= 0:
+    gr = dev.get("gnd_resistance_ohm")
+    gv = dev.get("gnd_voltage_v")
+    gr_valid = _is_finite_measurement(gr) and gr > 0
+    gv_valid = _is_finite_measurement(gv) and gv > 0
+
+    if not gr_valid:
+        dev["sensors"]["gnd_resist"]["value"] = "รอข้อมูล"
         dev["sensors"]["gnd_resist"]["ok"] = None
-    elif gr > S["GND_RES_WARN"]:
-        dev["sensors"]["gnd_resist"]["ok"] = False
-        faults.append(f"🔴 กราวด์ไม่ดี! {gr}Ω (มาตรฐาน ≤ {S['GND_RES_OK']}Ω)")
-        dev["gnd_system_ok"] = False
-    elif gr > S["GND_RES_OK"]:
-        dev["sensors"]["gnd_resist"]["ok"] = False
-        faults.append(f"⚠️ กราวด์ควรปรับปรุง: {gr}Ω")
     else:
-        dev["sensors"]["gnd_resist"]["ok"] = True
-    gv = dev["gnd_voltage_v"]
-    dev["sensors"]["gnd_volt"]["value"] = gv
-    if gv <= 0:
+        dev["sensors"]["gnd_resist"]["value"] = gr
+        if gr > S["GND_RES_WARN"]:
+            dev["sensors"]["gnd_resist"]["ok"] = False
+            faults.append(f"🔴 กราวด์ไม่ดี! {gr}Ω (มาตรฐาน ≤ {S['GND_RES_OK']}Ω)")
+        elif gr > S["GND_RES_OK"]:
+            dev["sensors"]["gnd_resist"]["ok"] = False
+            faults.append(f"⚠️ กราวด์ควรปรับปรุง: {gr}Ω")
+        else:
+            dev["sensors"]["gnd_resist"]["ok"] = True
+
+    if not gv_valid:
+        dev["sensors"]["gnd_volt"]["value"] = "รอข้อมูล"
         dev["sensors"]["gnd_volt"]["ok"] = None
-    elif gv > S["GND_V_OK"]:
-        dev["sensors"]["gnd_volt"]["ok"] = False
-        faults.append(f"🔴 แรงดันรั่วสูง: {gv}V (ปกติ ≤ {S['GND_V_OK']}V)")
-        dev["gnd_system_ok"] = False
     else:
-        dev["sensors"]["gnd_volt"]["ok"] = True
+        dev["sensors"]["gnd_volt"]["value"] = gv
+        if gv > S["GND_V_OK"]:
+            dev["sensors"]["gnd_volt"]["ok"] = False
+            faults.append(f"🔴 แรงดันรั่วสูง: {gv}V (ปกติ ≤ {S['GND_V_OK']}V)")
+        else:
+            dev["sensors"]["gnd_volt"]["ok"] = True
+
+    dev["gnd_system_ok"] = bool(gr <= S["GND_RES_OK"] and gv <= S["GND_V_OK"]) if gr_valid and gv_valid else None
     return faults
 
 def check_balance(i1, i2, i3):
+    if not all(_is_finite_measurement(value) for value in (i1, i2, i3)):
+        return None
     total = i1 + i2 + i3
     if total <= 0: return True
     avg = total / 3
-    for v in [i1, i2, i3]:
-        if abs(v - avg) > CONFIG["STANDARD"]["BALANCE_MAX_A"]: return False
-        if avg > 0 and abs(v - avg) / avg * 100 > CONFIG["STANDARD"]["BALANCE_MAX_PCT"]: return False
+    for value in (i1, i2, i3):
+        if abs(value - avg) > CONFIG["STANDARD"]["BALANCE_MAX_A"]: return False
+        if avg > 0 and abs(value - avg) / avg * 100 > CONFIG["STANDARD"]["BALANCE_MAX_PCT"]: return False
     return True
 
 def check_dual_backup(dev):
@@ -765,6 +799,9 @@ def calc_power(voltage, current, pf=0.9):
 def update_device_energy(dev, hours=1):
     E = CONFIG["ENERGY"]
     if not E["ENABLED"] or not dev.get("is_online", False):
+        return
+    required_values = (dev.get("z1_v"), dev.get("z1_a"), dev.get("z2_v"), dev.get("z2_a"), dev.get("z3_v"), dev.get("z3_a"))
+    if not all(_is_finite_measurement(value) for value in required_values):
         return
 
     z1_kw = calc_power(dev["z1_v"], dev["z1_a"], E["PF"])
@@ -808,32 +845,30 @@ def check_all(dev):
     S = CONFIG["STANDARD"]
     faults = check_ground(dev)
     faults += check_dual_backup(dev)
-    update_device_energy(dev)  
+    update_device_energy(dev)
+
     sensors_list = [
-        ("sens_current", "เซ็นเซอร์กระแส"),
-        ("sens_temp", "เซ็นเซอร์อุณหภูมิ"),
-        ("sens_volt", "เซ็นเซอร์แรงดัน"),
-        ("sens_heat", "เซ็นเซอร์ความร้อน"),
+        ("sens_current", "เซ็นเซอร์กระแส"), ("sens_temp", "เซ็นเซอร์อุณหภูมิ"),
+        ("sens_volt", "เซ็นเซอร์แรงดัน"), ("sens_heat", "เซ็นเซอร์ความร้อน"),
         ("sens_ground", "เซ็นเซอร์กราวด์"),
     ]
-    
     for key, name in sensors_list:
         val = dev["sensors"][key]["value"]
-        # Keep real numeric telemetry visible; do not replace it with "รอข้อมูล".
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if _is_finite_measurement(val):
             dev["sensors"][key]["ok"] = True
         elif val == "ปกติ" or val is True:
             dev["sensors"][key]["ok"] = True
             dev["sensors"][key]["value"] = "ปกติ"
-        elif val in ["เสีย", "ผิดปกติ", False]:
+        elif val in ("เสีย", "ผิดปกติ", False):
             dev["sensors"][key]["ok"] = False
             dev["sensors"][key]["value"] = "เสีย"
             faults.append(f"❌ {name} ทำงานผิดปกติ")
-        elif val not in (None, "", "รอข้อมูล"):
-            dev["sensors"][key]["ok"] = None
-        else:
+        elif val in (None, ""):
             dev["sensors"][key]["ok"] = None
             dev["sensors"][key]["value"] = "รอข้อมูล"
+        else:
+            dev["sensors"][key]["ok"] = None
+
     if dev["is_online"]:
         dev["sensors"]["esp"]["value"] = "เชื่อมต่อปกติ"
         dev["sensors"]["esp"]["ok"] = True
@@ -848,51 +883,81 @@ def check_all(dev):
         dev["sensors"]["comm"]["ok"] = None
         dev["sensors"]["psu"]["value"] = "ตรวจสอบ"
         dev["sensors"]["psu"]["ok"] = None
-    t = dev["current_temp"]
-    dev["sensors"]["temp"]["value"] = t
-    if not dev["is_online"]:
+
+    temperature = dev.get("current_temp")
+    if not _is_finite_measurement(temperature):
+        dev["sensors"]["temp"]["value"] = "รอข้อมูล"
         dev["sensors"]["temp"]["ok"] = None
-    elif t < S["TEMP_MIN"] or t > S["TEMP_MAX"]:
-        dev["sensors"]["temp"]["ok"] = False
-        faults.append(f"❌ อุณหภูมิผิดปกติ: {t}°C")
-    elif t >= S["TEMP_ALERT"]:
-        dev["sensors"]["temp"]["ok"] = False
-        faults.append(f"⚠️ อุณหภูมิสูง: {t}°C")
     else:
-        dev["sensors"]["temp"]["ok"] = True
-    h = dev["humidity"]
-    dev["sensors"]["humidity"]["value"] = h
-    if not dev["is_online"] or h == 0:
+        dev["sensors"]["temp"]["value"] = temperature
+        if not dev["is_online"]:
+            dev["sensors"]["temp"]["ok"] = None
+        elif temperature < S["TEMP_MIN"] or temperature > S["TEMP_MAX"]:
+            dev["sensors"]["temp"]["ok"] = False
+            faults.append(f"❌ อุณหภูมิผิดปกติ: {temperature}°C")
+        elif temperature >= S["TEMP_ALERT"]:
+            dev["sensors"]["temp"]["ok"] = False
+            faults.append(f"⚠️ อุณหภูมิสูง: {temperature}°C")
+        else:
+            dev["sensors"]["temp"]["ok"] = True
+
+    humidity = dev.get("humidity")
+    if not _is_finite_measurement(humidity):
+        dev["sensors"]["humidity"]["value"] = "รอข้อมูล"
         dev["sensors"]["humidity"]["ok"] = None
     else:
-        dev["sensors"]["humidity"]["ok"] = S["HUMI_MIN"] <= h <= S["HUMI_MAX"]
-    for k, v in [("v_l1_l2", dev["v_l1_l2"]), ("v_l2_l3", dev["v_l2_l3"]), ("v_l3_l1", dev["v_l3_l1"])]:
-        dev["sensors"][k]["value"] = v
-        if not dev["is_online"] or v == 0:
-            dev["sensors"][k]["ok"] = None
+        dev["sensors"]["humidity"]["value"] = humidity
+        dev["sensors"]["humidity"]["ok"] = S["HUMI_MIN"] <= humidity <= S["HUMI_MAX"] if dev["is_online"] and humidity > 0 else None
+
+    for key in ("v_l1_l2", "v_l2_l3", "v_l3_l1"):
+        value = dev.get(key)
+        if not _is_finite_measurement(value):
+            dev["sensors"][key]["value"] = "รอข้อมูล"
+            dev["sensors"][key]["ok"] = None
         else:
-            dev["sensors"][k]["ok"] = S["V3_MIN"] <= v <= S["V3_MAX"]
-    for k, v in [("a_l1", dev["a_l1"]), ("a_l2", dev["a_l2"]), ("a_l3", dev["a_l3"])]:
-        dev["sensors"][k]["value"] = v
-        dev["sensors"][k]["ok"] = None if not dev["is_online"] or v == 0 else True
-    for k, v in [("z1_v", dev["z1_v"]), ("z2_v", dev["z2_v"]), ("z3_v", dev["z3_v"])]:
-        dev["sensors"][k]["value"] = v
-        if not dev["is_online"] or v == 0:
-            dev["sensors"][k]["ok"] = None
+            dev["sensors"][key]["value"] = value
+            dev["sensors"][key]["ok"] = S["V3_MIN"] <= value <= S["V3_MAX"] if dev["is_online"] else None
+
+    for key in ("a_l1", "a_l2", "a_l3"):
+        value = dev.get(key)
+        if not _is_finite_measurement(value):
+            dev["sensors"][key]["value"] = "รอข้อมูล"
+            dev["sensors"][key]["ok"] = None
         else:
-            dev["sensors"][k]["ok"] = S["V1_MIN"] <= v <= S["V1_MAX"]
-    for k, v in [("z1_a", dev["z1_a"]), ("z2_a", dev["z2_a"]), ("z3_a", dev["z3_a"])]:
-        dev["sensors"][k]["value"] = v
-        dev["sensors"][k]["ok"] = None if not dev["is_online"] or v == 0 else True
-    dev["balance_3ph_ok"] = check_balance(dev["a_l1"], dev["a_l2"], dev["a_l3"])
-    dev["z_total_a"] = round(dev["z1_a"] + dev["z2_a"] + dev["z3_a"], 2)
-    dev["z_balance_ok"] = check_balance(dev["z1_a"], dev["z2_a"], dev["z3_a"])
-    if dev["is_online"] and not dev["balance_3ph_ok"]:
+            dev["sensors"][key]["value"] = value
+            dev["sensors"][key]["ok"] = None if not dev["is_online"] or value == 0 else True
+
+    for key in ("z1_v", "z2_v", "z3_v"):
+        value = dev.get(key)
+        if not _is_finite_measurement(value):
+            dev["sensors"][key]["value"] = "รอข้อมูล"
+            dev["sensors"][key]["ok"] = None
+        else:
+            dev["sensors"][key]["value"] = value
+            dev["sensors"][key]["ok"] = S["V1_MIN"] <= value <= S["V1_MAX"] if dev["is_online"] else None
+
+    for key in ("z1_a", "z2_a", "z3_a"):
+        value = dev.get(key)
+        if not _is_finite_measurement(value):
+            dev["sensors"][key]["value"] = "รอข้อมูล"
+            dev["sensors"][key]["ok"] = None
+        else:
+            dev["sensors"][key]["value"] = value
+            dev["sensors"][key]["ok"] = None if not dev["is_online"] or value == 0 else True
+
+    phase_currents = (dev.get("a_l1"), dev.get("a_l2"), dev.get("a_l3"))
+    dev["balance_3ph_ok"] = check_balance(*phase_currents)
+    zone_currents = (dev.get("z1_a"), dev.get("z2_a"), dev.get("z3_a"))
+    dev["z_total_a"] = round(sum(zone_currents), 2) if all(_is_finite_measurement(value) for value in zone_currents) else None
+    dev["z_balance_ok"] = check_balance(*zone_currents)
+
+    if dev["is_online"] and dev["balance_3ph_ok"] is False:
         faults.append("⚠️ ระบบ 380V ไม่สมดุล")
-    if dev["is_online"] and not dev["z_balance_ok"] and dev["z_total_a"] > 0:
+    if dev["is_online"] and dev["z_balance_ok"] is False and _is_finite_measurement(dev["z_total_a"]) and dev["z_total_a"] > 0:
         faults.append("⚠️ ระบบ 220V ไม่สมดุล")
-    critical = any("🔴" in f for f in faults)
-    warning = any("⚠️" in f for f in faults)
+
+    critical = any("🔴" in fault for fault in faults)
+    warning = any("⚠️" in fault for fault in faults)
     if not dev["is_online"]:
         dev["status_summary"] = "offline"
         dev["alert_level"] = "critical"
@@ -1316,6 +1381,9 @@ def receive():
     d = next((dev for dev in devices if dev["device_id"] == dev_id), None)
     if not d:
         return jsonify({"ok": False, "error": f"ไม่พบอุปกรณ์: {dev_id}"}), 404
+    # Each POST is a fresh snapshot: omitted values become UNKNOWN, not old readings.
+    _clear_dashboard_sensor_values(d, "รอข้อมูล")
+    _clear_relay_telemetry(d)
     for k, v in normalized.items():
         if k in d and k not in ["sensors", "fault_list", "relay_state", "relay_gpio_levels"]:
             d[k] = v
