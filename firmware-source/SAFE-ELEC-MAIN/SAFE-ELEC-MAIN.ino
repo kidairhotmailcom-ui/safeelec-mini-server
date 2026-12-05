@@ -2468,7 +2468,8 @@ void jarvisBackupRomOtaTick() {
 
   // Hold the Application image in PSRAM/RAM so SHA-256 is verified before
   // entering ROM download mode or erasing any BACKUP flash sector.
-  uint8_t *firmware = (uint8_t *)ps_malloc(expectedSize);
+  uint8_t *firmware = (uint8_t *)heap_caps_malloc(
+      expectedSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!firmware) firmware = (uint8_t *)malloc(expectedSize);
   if (!firmware) {
     jarvisBackupRomFail(updateId, "BACKUP_FIRMWARE_BUFFER_ALLOCATION_FAILED", false);
