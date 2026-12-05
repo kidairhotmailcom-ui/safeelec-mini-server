@@ -54,7 +54,7 @@ build_sketch() {
     --build-path "$build_path" \
     --build-property "compiler.cpp.extra_flags=-DIS_MAIN_DEVICE=$role_define" \
     "$sketch"
-  test -s "$build_path/$(basename "$sketch").bin"
+  test -s "$build_path/$(basename "$sketch").ino.bin"
   rm -f "$secrets"
 }
 
