@@ -1765,7 +1765,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 .item{padding:8px 10px;border-radius:6px;background:#1e2b4d;font-size:13px}
 .hidden{display:none !important}
 .no-result{text-align:center;padding:40px 20px;color:#8ac}
-.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
+.relay-actions{display:flex;gap:8px;margin-top:8px}.relay-btn{flex:1;min-height:40px;border:0;border-radius:8px;font-weight:800;font-size:14px;cursor:pointer;color:#fff}.relay-btn.on{background:#16a34a;box-shadow:inset 0 0 0 1px #4ade80}.relay-btn.off{background:#dc2626;box-shadow:inset 0 0 0 1px #f87171}.relay-btn:disabled{opacity:.55;cursor:wait}.relay-status{font-size:12px;margin-top:6px;color:#cbd5e1}.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
 </style>
 </head>
 <body>
@@ -1807,8 +1807,8 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
               <b>{{ zone|upper }} — {{ zone_name }}</b>
               <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
               <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ gpio or 'UNKNOWN' }}</div>
-              <button type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true)">ON</button>
-              <button type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false)">OFF</button>
+              <div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true,this)">ON</button>
+              <button class="relay-btn off" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false,this)">OFF</button></div>
             </div>
           {% endfor %}
         </div>
@@ -1985,8 +1985,8 @@ function render(list){
               const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
               const zoneName=d.telemetry_payload?.['z_name_'+i] || names[i];
               return '<div style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
-                '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',true)" style="margin:4px 2px;padding:6px;">ON</button>' +
-                '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',false)" style="margin:4px 2px;padding:6px;">OFF</button></div>';
+                '<div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',true,this)">ON</button>' +
+                '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
             }).join('')}
           </div>
           <b>📊 ตรวจสอบอุปกรณ์วัด</b>
@@ -2043,20 +2043,31 @@ function render(list){
     </div>
   `).join('');
 }
-async function setRelay(deviceId, zone, state) {
-  const res = await fetch('/api/command/set', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({device_id:deviceId, zone:zone, state:state})
-  });
-  const result = await res.json();
-  if (!res.ok || !result.ok) {
-    alert('ส่งคำสั่งไม่สำเร็จ: ' + (result.error || res.status));
-    return;
-  }
-  alert(zone.toUpperCase() + ' รับคำสั่ง ' + (state ? 'ON' : 'OFF') + ' แล้ว — รอข้อมูลยืนยันจากบอร์ด');
-  await load();
+async function setRelay(deviceId, zone, state, button) {
+  const card = button ? button.closest('.item') : null;
+  const buttons = card ? card.querySelectorAll('.relay-btn') : [];
+  buttons.forEach(b => b.disabled = true);
+  const status = card ? card.querySelector('.relay-status') : null;
+  if (status) status.textContent = 'กำลังส่งคำสั่ง ' + (state ? 'ON' : 'OFF') + '...';
+  try {
+    const res = await fetch('/api/command/set', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type':'application/json', 'Accept':'application/json'},
+      body: JSON.stringify({device_id:deviceId, zone:zone, state:state})
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.ok) {
+      const message = result.error || ('HTTP ' + res.status);
+      if (status) status.textContent = 'ส่งไม่สำเร็จ: ' + message;
+      alert('ส่งคำสั่งไม่สำเร็จ: ' + message);
+      return;
+    }
+    if (status) status.textContent = 'รับคำสั่งแล้ว · รอ Firmware/GPIO ยืนยันจากอุปกรณ์';
+    await load();
+  } catch (error) {
+    if (status) status.textContent = 'เชื่อมต่อไม่สำเร็จ: ' + (error.message || error);
+    alert('ส่งคำสั่งไม่สำเร็จ: ' + (error.message || error));
+  } finally { buttons.forEach(b => b.disabled = false); }
 }
 window.addEventListener('error', function(event) {
   const info = document.getElementById('result-info');
