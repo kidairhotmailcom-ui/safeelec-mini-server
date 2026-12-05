@@ -1813,8 +1813,8 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
               <b>{{ zone|upper }} — {{ zone_name }}</b>
               <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
               <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ gpio or 'UNKNOWN' }}</div>
-              <div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true,this)">ON</button>
-              <button class="relay-btn off" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false,this)">OFF</button></div>
+              <div class="relay-actions"><button class="relay-btn on" type="button" data-device-id="{{ device.get('device_id', '') }}" data-zone="{{ zone }}" data-state="true">ON</button>
+              <button class="relay-btn off" type="button" data-device-id="{{ device.get('device_id', '') }}" data-zone="{{ zone }}" data-state="false">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div>
             </div>
           {% endfor %}
         </div>
@@ -1991,8 +1991,8 @@ function render(list){
               const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
               const zoneName=d.telemetry_payload?.['z_name_'+i] || names[i];
               return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
-                '<div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',true,this)">ON</button>' +
-                '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
+                '<div class="relay-actions"><button class="relay-btn on" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="true">ON</button>' +
+                '<button class="relay-btn off" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="false">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
             }).join('')}
           </div>
           <b>📊 ตรวจสอบอุปกรณ์วัด</b>
@@ -2075,6 +2075,16 @@ async function setRelay(deviceId, zone, state, button) {
     alert('ส่งคำสั่งไม่สำเร็จ: ' + (error.message || error));
   } finally { buttons.forEach(b => b.disabled = false); }
 }
+document.addEventListener('click', function(event) {
+  const button = event.target.closest('.relay-btn');
+  if (!button) return;
+  setRelay(
+    button.dataset.deviceId,
+    button.dataset.zone,
+    button.dataset.state === 'true',
+    button
+  );
+});
 window.addEventListener('error', function(event) {
   const info = document.getElementById('result-info');
   if (info) info.textContent = 'หน้า Dashboard พบข้อผิดพลาดในการแสดงผล — ' + (event.message || 'JavaScript error');
