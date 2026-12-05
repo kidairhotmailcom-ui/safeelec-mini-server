@@ -94,6 +94,15 @@ class MissingTelemetryTests(unittest.TestCase):
         self.assertIsNone(device["relay_state"]["z1"])
         self.assertIsNone(device["relay_gpio_levels"]["z1"])
 
+    def test_unknown_backup_link_is_not_reported_as_online_or_failed(self):
+        device = copy.deepcopy(main.TEMPLATE)
+        device["role"] = "MASTER"
+        device["partner_online"] = None
+        faults = main.check_dual_backup(device)
+        self.assertEqual(faults, [])
+        self.assertEqual(device["sensors"]["dualmode"]["value"], "รอข้อมูลสถานะตัวสำรอง")
+        self.assertIsNone(device["sensors"]["dualmode"]["ok"])
+
     def test_balance_requires_three_real_numeric_readings(self):
         self.assertIsNone(main.check_balance(1.0, None, 1.0))
         self.assertIsNone(main.check_balance(1.0, float("nan"), 1.0))
