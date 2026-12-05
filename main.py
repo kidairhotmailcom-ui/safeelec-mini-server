@@ -1481,6 +1481,14 @@ def get_devices():
             d for d in devices
             if str(d.get("customer_id", "")).strip() == my_cust
         ]
+    # Attach durable desired state separately from board firmware/GPIO readback.
+    # If storage cannot be read, show UNKNOWN instead of inventing OFF.
+    for device in visible_devices:
+        try:
+            device["relay_command_state"] = _load_safe_elec_relay_command_state(device["device_id"])
+        except Exception as exc:
+            print(f"[SAFE_ELEC] relay command state unavailable: {type(exc).__name__}")
+            device["relay_command_state"] = None
     # Preserve the previously working dashboard contract: return the registry
     # snapshot directly. Registry sync already hydrates last_seen/last_payload,
     # so per-card telemetry queries must not block or suppress device discovery.
@@ -1701,6 +1709,7 @@ def dashboard():
         ]
     else:
         initial_devices = []
+    is_admin = customer_scope == "ALL"
     return render_template_string("""
 <!DOCTYPE html>
 <html lang="th">
@@ -1777,7 +1786,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
     {% for device in initial_devices %}
     <div class="card {{ 'online' if device.get('is_online') else 'offline' }}">
       <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}</div>
-      <div class="meta">{{ device.get('site_name', '-') }} · ลูกค้า {{ device.get('customer_id', '-') }} · {{ device.get('province', '-') }}</div>
+      <div class="meta">{{ device.get('site_name', '-') }}{% if is_admin %} · ลูกค้า {{ device.get('customer_id', '-') }}{% endif %} · {{ device.get('province', '-') }}</div>
       <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b> · Firmware: {{ device.get('firmware_version', '-') or '-' }}</div>
       <div class="row">รับข้อมูลล่าสุด: {{ device.get('last_updated', '-') or '-' }}</div>
     </div>
@@ -1790,6 +1799,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 let all = [];
 let currentView = 'mini';
 const CONFIG_SITE_TYPES = """ + json.dumps(CONFIG["SITE_TYPES"], ensure_ascii=False) + """;
+const IS_ADMIN = """ + ("true" if is_admin else "false") + """;
 
 async function load(){
   const info = document.getElementById('result-info');
@@ -1923,20 +1933,24 @@ function render(list){
   document.getElementById('list').innerHTML = list.map(d=>`
     <div class="card ${d.status_summary}">
       <div class="name">${getIcon(d)} ${d.device_id} — ${d.site_name} ${getBadge(d)}</div>
-      <div class="meta">🏢 ${d.customer_id} | 📍 ${d.province} | ⏰ ${d.last_updated}<br>📡 ${telemetryLabel(d)}</div>
+      <div class="meta">${IS_ADMIN ? "🏢 " + escapeHtml(d.customer_id) + " | " : ""}📍 ${escapeHtml(d.province)} | ⏰ ${escapeHtml(d.last_updated)}<br>📡 ${telemetryLabel(d)}</div>
       ${d.partner_online===false && d.role==='MASTER'?'<div class="fbox">⚠️ ไม่พบคู่ขนาน — ตรวจสอบตัวสำรอง</div>':''}
       ${d.backup_active?'<div class="fbox">⚡ ตัวหลักขาดการติดต่อ — สำรองกำลังทำงานแทน</div>':''}
       ${d.fault_list.length>0?`<div class="fbox"><b>⚠️ พบ ${d.fault_list.length} ปัญหา</b>${d.fault_list.map(f=>`<div class="row">${f}</div>`).join('')}</div>`:''}
       
       <div class="${currentView!=='mini'?'hidden':''}">
         <div class="section">
-          <b>🔧 ควบคุมรีเลย์</b>
-          <div class="grid" style="grid-template-columns: repeat(3,1fr);gap:8px;margin-top:10px;">
+          <b>🔧 เครื่องมือควบคุมรีเลย์ — คำสั่งแยกช่อง</b>
+          <div class="grid" style="grid-template-columns: repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;">
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i; const actual=d.relay_state?.[zone];
+              const desired=d.relay_command_state?.[zone];
               const gpio=d.relay_gpio_levels?.[zone]||'UNKNOWN';
               const label=actual===true?'ON':actual===false?'OFF':'UNKNOWN';
-              return '<div style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+'</b><br><small>บอร์ดรายงาน: '+label+'<br>GPIO: '+gpio+'</small><br>' +
+              const command=desired===true?'ON':desired===false?'OFF':'UNKNOWN';
+              const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
+              const zoneName=d.telemetry_payload?.['z_name_'+i] || names[i];
+              return '<div style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
                 '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',true)" style="margin:4px 2px;padding:6px;">ON</button>' +
                 '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',false)" style="margin:4px 2px;padding:6px;">OFF</button></div>';
             }).join('')}
@@ -1983,7 +1997,8 @@ function render(list){
           <div class="grid">
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i;
-              const name=d.telemetry_payload?.['z_name_'+i] || ('โซน '+i);
+              const defaultNames=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
+              const name=d.telemetry_payload?.['z_name_'+i] || defaultNames[i];
               const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'UNKNOWN';
               const gpio=d.relay_gpio_levels?.[zone] || 'UNKNOWN';
               return `<div class="item"><b>${escapeHtml(name)}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
@@ -2024,7 +2039,7 @@ setInterval(load, 10000);
 </script>
 </body>
 </html>
-""", initial_devices=initial_devices)
+""", initial_devices=initial_devices, is_admin=is_admin)
 # Desired commands start OFF after every process start/restart. These are not
 # physical readbacks; confirmed states come only from fresh board telemetry.
 relay_state = {
@@ -2139,8 +2154,8 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
 def set_command():
     if "username" not in session:
         return jsonify({"ok": False, "error": "AUTH_REQUIRED"}), 401
-    if session.get("cust_id") != "ALL":
-        return jsonify({"ok": False, "error": "ADMIN_REQUIRED"}), 403
+    username = str(session.get("username", "")).strip()
+    customer_scope = str(session.get("cust_id") or USER_DB.get(username, {}).get("customer_id") or "").strip()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "INVALID_JSON"}), 400
@@ -2149,6 +2164,13 @@ def set_command():
     state = data.get("state")
     if dev_id not in relay_state:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    target = next((device for device in devices if device.get("device_id") == dev_id), None)
+    if target is None:
+        return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    if not customer_scope:
+        return jsonify({"ok": False, "error": "CUSTOMER_SCOPE_MISSING"}), 403
+    if customer_scope != "ALL" and str(target.get("customer_id", "")).strip() != customer_scope:
+        return jsonify({"ok": False, "error": "DEVICE_OUTSIDE_CUSTOMER_SCOPE"}), 403
     if zone not in relay_state[dev_id]:
         return jsonify({"ok": False, "error": "INVALID_ZONE"}), 400
     if type(state) is not bool:

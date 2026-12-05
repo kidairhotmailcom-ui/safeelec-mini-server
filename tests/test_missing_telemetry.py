@@ -184,6 +184,7 @@ class MissingTelemetryTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn(b"SAFE-001", response.data)
             self.assertIn("แผงหลัก อาคารหลัก".encode("utf-8"), response.data)
+            self.assertNotIn(b"CUST-0891", response.data)
             self.assertNotIn(b"OTHER-CUSTOMER-DEVICE", response.data)
         finally:
             main.devices[:] = [
@@ -191,6 +192,54 @@ class MissingTelemetryTests(unittest.TestCase):
                 if device.get("device_id") not in {"SAFE-001", "OTHER-CUSTOMER-DEVICE"}
             ]
             main.devices[:] = self.original_devices
+
+
+    def test_customer_can_command_only_a_device_owned_by_their_customer_scope(self):
+        own = copy.deepcopy(main.TEMPLATE)
+        own.update({"device_id": "SAFE-001", "customer_id": "CUST-0891"})
+        other = copy.deepcopy(main.TEMPLATE)
+        other.update({"device_id": "SAFE-OTHER", "customer_id": "CUST-0002"})
+        main.devices.extend([own, other])
+        main.relay_state["SAFE-OTHER"] = {f"z{i}": False for i in range(1, 7)}
+        client = main.app.test_client()
+        with client.session_transaction() as session:
+            session["username"] = "cust0891"
+            session["cust_id"] = "CUST-0891"
+        with patch.object(main, "_db_enabled", return_value=False):
+            allowed = client.post("/api/command/set", json={
+                "device_id": "SAFE-001", "zone": "z1", "state": True
+            })
+            denied = client.post("/api/command/set", json={
+                "device_id": "SAFE-OTHER", "zone": "z1", "state": True
+            })
+        self.assertEqual(allowed.status_code, 202)
+        self.assertEqual(allowed.get_json()["desired_state"], True)
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.get_json()["error"], "DEVICE_OUTSIDE_CUSTOMER_SCOPE")
+        main.devices[:] = self.original_devices
+        main.relay_state.pop("SAFE-OTHER", None)
+
+    def test_dashboard_api_separates_customer_scope_and_reports_desired_relay_state(self):
+        own = copy.deepcopy(main.TEMPLATE)
+        own.update({"device_id": "SAFE-001", "customer_id": "CUST-0891"})
+        other = copy.deepcopy(main.TEMPLATE)
+        other.update({"device_id": "SAFE-OTHER", "customer_id": "CUST-0002"})
+        main.devices[:] = [own, other]
+        client = main.app.test_client()
+        with client.session_transaction() as session:
+            session["username"] = "cust0891"
+            session["cust_id"] = "CUST-0891"
+        with patch.object(main, "sync_safe_elec_device_registry"), \
+             patch.object(main, "_load_safe_elec_relay_command_state", return_value={
+                 "z1": True, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False
+             }):
+            response = client.get("/api/devices")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual([item["device_id"] for item in payload], ["SAFE-001"])
+        self.assertTrue(payload[0]["relay_command_state"]["z1"])
+        main.devices[:] = self.original_devices
+
 
 
 if __name__ == "__main__":
