@@ -1714,11 +1714,19 @@ def zone_labels_api():
     username = str(session.get("username", "")).strip()
     customer_scope = str(session.get("cust_id") or USER_DB.get(username, {}).get("customer_id") or "").strip()
     data = (request.get_json(silent=True) or {}) if request.method == "POST" else {}
-    customer_id = str((data.get("customer_id") if request.method == "POST" else request.args.get("customer_id")) or "").strip()
-    if not customer_id:
-        return jsonify({"ok": False, "error": "CUSTOMER_ID_REQUIRED"}), 400
-    if customer_scope != "ALL" and customer_id != customer_scope:
-        return jsonify({"ok": False, "error": "DEVICE_OUTSIDE_CUSTOMER_SCOPE"}), 403
+    requested_customer_id = str((data.get("customer_id") if request.method == "POST" else request.args.get("customer_id")) or "").strip()
+    # Regular customers operate only on their session-bound customer scope; do not
+    # require exposing that identifier in the rendered dashboard DOM.
+    if customer_scope == "ALL":
+        customer_id = requested_customer_id
+        if not customer_id:
+            return jsonify({"ok": False, "error": "CUSTOMER_ID_REQUIRED"}), 400
+    else:
+        if not customer_scope:
+            return jsonify({"ok": False, "error": "CUSTOMER_SCOPE_REQUIRED"}), 403
+        if requested_customer_id and requested_customer_id != customer_scope:
+            return jsonify({"ok": False, "error": "DEVICE_OUTSIDE_CUSTOMER_SCOPE"}), 403
+        customer_id = customer_scope
     if not _db_enabled():
         return jsonify({"ok": False, "error": "ZONE_LABEL_STORAGE_UNAVAILABLE"}), 503
     endpoint = f"{SUPABASE_URL}/rest/v1/safe_elec_zone_labels"
@@ -1846,7 +1854,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 <div id="list">
   {% if initial_devices %}
     {% for device in initial_devices %}
-    <div class="card {{ 'online' if device.get('is_online') else 'offline' }}" data-customer-id="{{ device.get('customer_id', '') }}">
+    <div class="card {{ 'online' if device.get('is_online') else 'offline' }}" {% if is_admin %}data-customer-id="{{ device.get('customer_id', '') }}"{% endif %}>
       <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}{% if device.get('role') == 'MASTER' %}<span class="badge badge-master">ตัวหลัก</span>{% elif device.get('role') == 'BACKUP' %}<span class="badge badge-backup">สำรอง</span>{% endif %}</div>
       <div class="meta">{{ device.get('site_name', '-') }}{% if is_admin %} · ลูกค้า {{ device.get('customer_id', '-') }}{% endif %} · {{ device.get('province', '-') }}</div>
       <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b></div>
@@ -1936,13 +1944,16 @@ async function load(){
   }
 }
 async function loadZoneLabels(){
-  const ids=[...new Set(all.map(d=>String(d.customer_id||'').trim()).filter(Boolean))];
+  const ids=IS_ADMIN
+    ? [...new Set(all.map(d=>String(d.customer_id||'').trim()).filter(Boolean))]
+    : [''];
   const next={};
   await Promise.all(ids.map(async customerId=>{
     try{
-      const res=await fetch('/api/zone-labels?customer_id='+encodeURIComponent(customerId),{credentials:'same-origin',cache:'no-store'});
+      const url=customerId ? '/api/zone-labels?customer_id='+encodeURIComponent(customerId) : '/api/zone-labels';
+      const res=await fetch(url,{credentials:'same-origin',cache:'no-store'});
       const data=await res.json().catch(()=>({}));
-      if(res.ok&&data.ok&&data.labels) next[customerId]=data.labels;
+      if(res.ok&&data.ok&&data.labels&&data.customer_id) next[data.customer_id]=data.labels;
     }catch(_){}
   }));
   zoneLabelsByCustomer=next;
@@ -2034,7 +2045,7 @@ function render(list){
     return;
   }
   document.getElementById('list').innerHTML = list.map(d=>`
-    <div class="card ${d.status_summary}" data-customer-id="${escapeHtml(d.customer_id)}">
+    <div class="card ${d.status_summary}" ${IS_ADMIN ? 'data-customer-id="'+escapeHtml(d.customer_id)+'"' : ''}>
       <div class="name">${getIcon(d)} ${d.device_id} — ${d.site_name} ${getBadge(d)}</div>
       <div class="meta">${IS_ADMIN ? "🏢 " + escapeHtml(d.customer_id) + " | " : ""}📍 ${escapeHtml(d.province)} | ⏰ ${escapeHtml(d.last_updated)}<br>📡 ${telemetryLabel(d)}</div>
       ${d.partner_online===false && d.role==='MASTER'?'<div class="fbox">⚠️ ไม่พบคู่ขนาน — ตรวจสอบตัวสำรอง</div>':''}
@@ -2121,16 +2132,19 @@ async function saveZoneLabel(button){
   const item=button.closest('.item'), input=item&&item.querySelector('.zone-label-input');
   const card=button.closest('.card'), customerId=card&&card.dataset.customerId;
   const zone=button.dataset.zone||(input&&input.dataset.zone), label=input&&input.value.trim();
-  if(!customerId||!zone||!label){alert('กรุณากรอกชื่อโซนก่อนบันทึก');return;}
+  if((IS_ADMIN&&!customerId)||!zone||!label){alert('กรุณากรอกชื่อโซนก่อนบันทึก');return;}
   button.disabled=true;
   try{
+    const payload={zone:zone,label:label};
+    if(IS_ADMIN) payload.customer_id=customerId;
     const res=await fetch('/api/zone-labels',{method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json','Accept':'application/json'},
-      body:JSON.stringify({customer_id:customerId,zone:zone,label:label})});
+      body:JSON.stringify(payload)});
     const result=await res.json().catch(()=>({}));
     if(!res.ok||!result.ok) throw new Error(result.error||('HTTP '+res.status));
-    if(!zoneLabelsByCustomer[customerId]) zoneLabelsByCustomer[customerId]={};
-    zoneLabelsByCustomer[customerId][zone]=label;
+    const savedCustomerId=result.customer_id;
+    if(!zoneLabelsByCustomer[savedCustomerId]) zoneLabelsByCustomer[savedCustomerId]={};
+    zoneLabelsByCustomer[savedCustomerId][zone]=label;
     applyFilterAndRender();
   }catch(error){alert('บันทึกชื่อโซนไม่สำเร็จ: '+(error.message||error));}
   finally{button.disabled=false;}
