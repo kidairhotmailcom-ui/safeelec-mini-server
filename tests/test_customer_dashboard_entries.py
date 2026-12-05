@@ -59,6 +59,7 @@ class CustomerDashboardEntryTests(unittest.TestCase):
         self.assertNotIn("📊 ตรวจสอบอุปกรณ์วัด".encode("utf-8"), response.data)
         self.assertNotIn("📈 ข้อมูลวัดและสถานะล่าสุด".encode("utf-8"), response.data)
         self.assertNotIn("📊 ข้อมูลเซ็นเซอร์ล่าสุด".encode("utf-8"), response.data)
+        self.assertNotIn(b"UNKNOWN", response.data)
 
     def test_customer_can_save_entry_and_server_scopes_it_to_owned_device(self):
         saved = {
