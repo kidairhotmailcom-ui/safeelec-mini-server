@@ -33,10 +33,10 @@
 #include "BackupRomFlasher.h"
 #include "secrets.h"
 
-// ROM UART1 uses the board TX/RX pins GPIO43/44. Keep Serial on the
-// ESP32-S3 Hardware CDC/JTAG USB interface, never UART0 on those pins.
+// Keep diagnostic Serial on native USB CDC. The inter-board links use only
+// the board-labelled TX/RX terminals; do not hard-code or assume GPIO numbers.
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || !ARDUINO_USB_CDC_ON_BOOT || !defined(ARDUINO_USB_MODE) || !ARDUINO_USB_MODE
-#error "SAFE-ELEC requires USBMode=hwcdc so Serial does not share GPIO43/44 with BACKUP ROM UART1."
+#error "SAFE-ELEC requires USBMode=hwcdc so diagnostic Serial does not take over the board TX/RX terminals."
 #endif
 
 // ==============================================================
