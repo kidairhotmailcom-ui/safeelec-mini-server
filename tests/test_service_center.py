@@ -45,7 +45,9 @@ class ServiceCenterTests(unittest.TestCase):
    r=self.client.post("/api/service-center/parts",json={"item_name":"Power supply","quantity":2,"estimated_unit_cost":150,"reason":"เสีย"})
   self.assertEqual(r.status_code,201); self.assertEqual(db.call_args.args[3]["quantity"],2)
  def test_technician_role_is_not_promoted_to_admin(self):
-  self.technician(); self.assertEqual(service_center._role(),"technician")
+  with main.app.test_request_context():
+   service_center.session.update(username="tech01",cust_id="STAFF",service_staff_role="technician",name="Tech")
+   self.assertEqual(service_center._role(),"technician")
  def test_customer_cannot_record_parts(self):
   self.customer(); r=self.client.post("/api/service-center/parts",json={"item_name":"Relay","reason":"เสีย"})
   self.assertEqual(r.status_code,403)
