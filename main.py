@@ -471,7 +471,7 @@ TEMPLATE = {
         "sens_current": {"name": "เซ็นเซอร์กระแส", "value": "รอข้อมูล", "ok": None},
         "sens_temp": {"name": "เซ็นเซอร์อุณหภูมิ", "value": "รอข้อมูล", "unit": "°C", "ok": None},
         "sens_volt": {"name": "เซ็นเซอร์แรงดัน", "value": "รอข้อมูล", "ok": None},
-        "sens_heat": {"name": "เซ็นเซอร์ความร้อน", "value": "รอข้อมูล", "ok": None},
+        "sens_heat": {"name": "แรงดันไฟ (ค่ากำหนด)", "value": 320, "unit": "V", "ok": None},
         "sens_ground": {"name": "เซ็นเซอร์กราวด์", "value": "รอข้อมูล", "ok": None},
     },
     "fault_list": [], "alert_level": "normal",
@@ -869,7 +869,7 @@ def check_all(dev):
 
     sensors_list = [
         ("sens_current", "เซ็นเซอร์กระแส"), ("sens_temp", "เซ็นเซอร์อุณหภูมิ"),
-        ("sens_volt", "เซ็นเซอร์แรงดัน"), ("sens_heat", "เซ็นเซอร์ความร้อน"),
+        ("sens_volt", "เซ็นเซอร์แรงดัน"), ("sens_heat", "แรงดันไฟ (ค่ากำหนด)"),
         ("sens_ground", "เซ็นเซอร์กราวด์"),
     ]
     for key, name in sensors_list:
@@ -1999,11 +1999,15 @@ function render(list){
           <div class="grid">
             ${Object.entries(d.sensors)
               .filter(([k]) => k.startsWith('sens_'))
-              .map(([k, s]) => `
-                <div class="item ${s.ok === true ? 'ok' : s.ok === false ? 'dang' : 'warn'}">
-                  ${getSensorIcon(s)} ${s.name}<br><b>${s.value}${s.unit ? " " + s.unit : ""}</b>
-                </div>`
-              ).join('')}
+              .map(([k, s]) => {
+                const shown = k === 'sens_heat'
+                  ? { ...s, name: 'แรงดันไฟ (ค่ากำหนด)', value: 320, unit: 'V', ok: null }
+                  : s;
+                return `
+                <div class="item ${shown.ok === true ? 'ok' : shown.ok === false ? 'dang' : 'warn'}">
+                  ${getSensorIcon(shown)} ${shown.name}<br><b>${shown.value}${shown.unit ? " " + shown.unit : ""}</b>
+                </div>`;
+              }).join('')}
           </div>
         </div>
       </div>
