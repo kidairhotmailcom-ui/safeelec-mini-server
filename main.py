@@ -581,10 +581,13 @@ def build_alert_message(dev):
         "critical": "🔴 ปัญหาร้ายแรง"
     }.get(dev["alert_level"], "แจ้งเตือน")
     backup_note = ""
+    partner_online = dev.get("partner_online")
     if dev.get("backup_active"):
         backup_note = "\n🛡️ ระบบสำรองกำลังทำงานแทน"
-    if not dev.get("partner_online", True):
+    elif partner_online is False:
         backup_note = "\n⚠️ ไม่พบคู่ขนาน — ตรวจสอบการเชื่อมต่อ"
+    elif partner_online is None:
+        backup_note = "\n⏳ ยังไม่มีข้อมูลสถานะตัวสำรอง"
     msg = f"""
 {'='*35}
 📢 {status_text}
@@ -777,7 +780,7 @@ def check_dual_backup(dev):
     faults = []
     role = dev.get("role", "UNKNOWN")
     is_active = dev.get("backup_active", False)
-    partner_online = dev.get("partner_online", True)
+    partner_online = dev.get("partner_online")
     if role == "MASTER":
         if partner_online is True:
             dev["sensors"]["dualmode"]["value"] = "ตัวหลัก — พบตัวสำรอง"
@@ -1063,7 +1066,7 @@ def jarvis_integration_health():
             "last_seen": dev["last_seen"].astimezone().isoformat() if dev.get("last_seen") else None,
             "last_updated": dev.get("last_updated"),
             "backup_active": bool(dev.get("backup_active")),
-            "partner_online": bool(dev.get("partner_online")),
+            "partner_online": dev.get("partner_online"),
             "fault_list": list(dev.get("fault_list") or []),
             "current_temp": dev.get("current_temp"),
             "humidity": dev.get("humidity"),
@@ -1867,7 +1870,7 @@ function render(list){
     <div class="card ${d.status_summary}">
       <div class="name">${getIcon(d)} ${d.device_id} — ${d.site_name} ${getBadge(d)}</div>
       <div class="meta">🏢 ${d.customer_id} | 📍 ${d.province} | ⏰ ${d.last_updated}<br>📡 ${telemetryLabel(d)}</div>
-      ${!d.partner_online && d.role==='MASTER'?'<div class="fbox">⚠️ ไม่พบคู่ขนาน — ตรวจสอบตัวสำรอง</div>':''}
+      ${d.partner_online===false && d.role==='MASTER'?'<div class="fbox">⚠️ ไม่พบคู่ขนาน — ตรวจสอบตัวสำรอง</div>':''}
       ${d.backup_active?'<div class="fbox">⚡ ตัวหลักขาดการติดต่อ — สำรองกำลังทำงานแทน</div>':''}
       ${d.fault_list.length>0?`<div class="fbox"><b>⚠️ พบ ${d.fault_list.length} ปัญหา</b>${d.fault_list.map(f=>`<div class="row">${f}</div>`).join('')}</div>`:''}
       
