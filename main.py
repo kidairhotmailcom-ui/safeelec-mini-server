@@ -1906,7 +1906,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 <div class="search-box">
   <div class="search-input-wrap">
     <span class="search-icon">🔍</span>
-    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ ลูกค้า IP เฟิร์มแวร์ เซ็นเซอร์ ค่าไฟ หรือชื่อโซน...">
+    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ ลูกค้า IP เฟิร์มแวร์ ค่าไฟ หรือชื่อโซน...">
   </div>
   <div id="result-info" class="result-info"></div>
 </div>
