@@ -188,7 +188,7 @@ class MissingTelemetryTests(unittest.TestCase):
             self.assertIn("Z1".encode("utf-8"), response.data)
             self.assertIn("ไฟหน้าร้านใต้กันสาด".encode("utf-8"), response.data)
             self.assertIn("L1 2.7 A".encode("utf-8"), response.data)
-            self.assertNotIn("GPIO11".encode("utf-8"), response.data)
+            self.assertIn("GPIO11".encode("utf-8"), response.data)
             self.assertNotIn("ตัวหลักเสีย สำรองทำงานแทนทันที".encode("utf-8"), response.data)
         finally:
             main.devices[:] = self.original_devices

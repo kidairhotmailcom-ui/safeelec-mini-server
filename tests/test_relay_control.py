@@ -132,7 +132,7 @@ class RelayControlTests(unittest.TestCase):
         html = response.get_data(as_text=True)
         self.assertIn("setRelay(", html)
         self.assertNotIn("toggleRelay(", html)
-        self.assertNotIn("UNKNOWN", html)
+        self.assertIn("UNKNOWN", html)
 
     def test_missing_or_stale_telemetry_never_claims_a_confirmed_relay_state(self):
         device = copy.deepcopy(main.TEMPLATE)
