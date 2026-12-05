@@ -1533,7 +1533,9 @@ void printNetworkIdentity(const char* event) {
 
 void wifiTick() {
   static bool wasUp = false;
-  const bool associated = (WiFi.status() == WL_CONNECTED);
+  static unsigned long lastReconnectAttempt = 0;
+  const wl_status_t wifiStatus = WiFi.status();
+  const bool associated = (wifiStatus == WL_CONNECTED);
   const IPAddress ip = WiFi.localIP();
   const bool hasDhcpIp = associated && (ip != IPAddress(0, 0, 0, 0));
 
@@ -1549,9 +1551,17 @@ void wifiTick() {
     Serial.println("[WiFi] DHCP address lost or Wi-Fi disconnected");
   }
 
-  // WiFi.setAutoReconnect(true) handles retries after WiFi.begin().
-  // Do not call WiFi.reconnect() here: the STA may already be connecting,
-  // which produces "sta is connecting, return error" and collides with retries.
+  // MASTER must recover its own STA connection without depending on BACKUP.
+  // Retry only from WL_DISCONNECTED; never interrupt an in-progress association
+  // or DHCP negotiation. WiFi.setAutoReconnect remains enabled as first line.
+  const unsigned long now = millis();
+  if (wifiStatus == WL_DISCONNECTED &&
+      (lastReconnectAttempt == 0 || now - lastReconnectAttempt >= 15000UL)) {
+    lastReconnectAttempt = now;
+    const bool reconnectStarted = WiFi.reconnect();
+    Serial.printf("[WiFi] MASTER reconnect watchdog: status=DISCONNECTED start=%s\\n",
+                  reconnectStarted ? "YES" : "NO");
+  }
 }
 
 // ==============================================================
