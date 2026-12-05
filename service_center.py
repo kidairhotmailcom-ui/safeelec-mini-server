@@ -54,7 +54,7 @@ def staff_login():
         if not rows or not check_password_hash(rows[0]["password_hash"],p) or rows[0]["department"] not in ROLES:
             return render_template_string(LOGIN,error="ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"),401
         x=rows[0]; session.clear(); session.update(username=x["username"],name=x["display_name"],
-            service_staff_role=x["department"],cust_id="ALL")
+            service_staff_role=x["department"],cust_id="STAFF")
         return redirect("/service-center")
     except Exception as e:
         print("[SAFE-ELEC] staff login:",type(e).__name__)
