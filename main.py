@@ -1924,7 +1924,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
           {% for i in range(1, 7) %}
             {% set zone = 'z' ~ i %}
             {% set actual = (device.get('relay_state') or {}).get(zone) %}
-            {% set gpio = (device.get('relay_gpio_levels') or {}).get(zone, 'UNKNOWN') %}
+            {% set gpio = (device.get('relay_gpio_levels') or {}).get(zone) %}
             {% set zone_name = (device.get('telemetry_payload') or {}).get('z_name_' ~ i, 'โซน ' ~ i) %}{% if 'เธ' in zone_name %}{% set zone_name = ['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'][i] %}{% endif %}
             <div class="item">
               <b>{{ zone|upper }} — {{ zone_name }}</b>
