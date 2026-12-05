@@ -38,7 +38,7 @@ class SharedIotCoreTests(unittest.TestCase):
             },
         ]
         telemetry = [{"device_id": "device-master-uuid", "received_at": "2026-12-02T00:00:00Z"}]
-        with patch.dict(os.environ, {"IOT_PROJECT_KEY": "shared-project"}), \
+        with patch.dict(os.environ, {"AUTO_IOT_PROJECT_KEY": "auto-iot-project"}), \
              patch.object(main, "SUPABASE_URL", "https://supabase.invalid"), \
              patch.object(main, "SUPABASE_SERVICE_ROLE_KEY", "test-only"), \
              patch.object(main, "_db_enabled", return_value=True), \
@@ -60,6 +60,19 @@ class SharedIotCoreTests(unittest.TestCase):
         self.assertFalse(any("safe_elec_iot_core_mappings" in url for url in requested_urls))
         self.assertFalse(any("safe_elec_devices" in url for url in requested_urls))
         self.assertNotIn("payload", snapshot["devices"][0])
+
+
+    def test_auto_iot_refuses_to_read_the_safe_elec_project(self):
+        with patch.dict(os.environ, {"AUTO_IOT_PROJECT_KEY": "safe-elec-v4-2"}), \
+             patch.object(main, "SAFE_ELEC_PROJECT_KEY", "safe-elec-v4-2"), \
+             patch.object(main, "_db_enabled", return_value=True), \
+             patch("main.requests.get") as get:
+            snapshot = main.load_auto_iot_core_snapshot()
+
+        self.assertFalse(snapshot["connected"])
+        self.assertEqual(snapshot["reason"], "AUTO_IOT_PROJECT_SCOPE_CONFLICT")
+        self.assertEqual(snapshot["devices"], [])
+        get.assert_not_called()
 
     def test_auto_iot_endpoint_does_not_expose_safe_elec_sensor_or_relay_fields(self):
         snapshot = {
@@ -122,20 +135,20 @@ class SharedIotCoreTests(unittest.TestCase):
         self.assertFalse(main._iot_activity_is_live("2026-12-02T00:00:00Z", now=now))
         self.assertFalse(main._iot_activity_is_live(None, now=now))
 
-    def test_product_binding_requires_both_systems_for_each_esp(self):
+    def test_product_binding_requires_only_the_current_project_product(self):
         rows = [
-            {"device_key": "SAFE-001", "product_systems": ["safe_elec", "auto_iot_pro"]},
-            {"device_key": "SAFE-001-BAK", "product_systems": ["safe_elec", "auto_iot_pro"]},
+            {"device_key": "SAFE-001", "product_systems": ["auto_iot_pro"]},
+            {"device_key": "SAFE-001-BAK", "product_systems": ["auto_iot_pro"]},
         ]
         summary = main._summarize_product_bindings(rows)
         self.assertEqual(summary["status"], "complete")
-        self.assertTrue(summary["devices"]["SAFE-001"]["safe_elec"])
+        self.assertEqual(summary["required_products"], ["auto_iot_pro"])
         self.assertTrue(summary["devices"]["SAFE-001"]["auto_iot_pro"])
         self.assertTrue(summary["devices"]["SAFE-001-BAK"]["auto_iot_pro"])
 
     def test_product_binding_does_not_assume_auto_iot_when_only_safe_elec_is_declared(self):
         rows = [
-            {"device_key": "SAFE-001", "product_systems": ["safe_elec"]},
+            {"device_key": "SAFE-001", "product_systems": []},
             {"device_key": "SAFE-001-BAK", "product_systems": ["safe_elec"]},
         ]
         summary = main._summarize_product_bindings(rows)
