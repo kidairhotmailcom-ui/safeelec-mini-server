@@ -25,6 +25,7 @@
 #include <time.h>
 #include "esp_task_wdt.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -95,6 +96,7 @@ void handleScan();
 void handleStatus();
 void handleUpdate();
 void handleUpdateEnd();
+void jarvisBackupRomOtaTick();
 // ฟังก์ชันใหม่
 void logEvent(uint8_t code, int16_t val = 0);
 
@@ -1808,6 +1810,7 @@ void cloudTask(void* param) {
       sendCloudStatus();
       checkCloudCommand();
       jarvisFirmwareOtaTick();
+      jarvisBackupRomOtaTick();
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }
@@ -2331,6 +2334,302 @@ bool backupExitRomBootloader() {
   backupRomFlashActive = false;
   backupFlashSession = false;
   return ok;
+}
+
+// =============================================================
+// JARVIS -> MASTER -> BACKUP Application-only ROM UART delivery.
+// JARVIS authorizes SAFE-001-BAK; MASTER is the only cloud bridge.
+// The existing bootloader, partition table and boot_app0 remain untouched.
+// =============================================================
+static bool jarvisBackupBridgePost(const char *path, const String &payload, int &httpCode) {
+  if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32 || WiFi.status() != WL_CONNECTED) return false;
+  WiFiClientSecure client;
+  client.useBuiltinCACertBundle();
+  HTTPClient http;
+  http.setConnectTimeout(8000);
+  http.setTimeout(12000);
+  if (!http.begin(client, String(CLOUD_BASE) + path)) return false;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
+  httpCode = http.POST(payload);
+  http.end();
+  return httpCode >= 200 && httpCode < 300;
+}
+
+static bool jarvisBackupBridgeReport(const String &updateId, const char *status, const String &message = "") {
+  StaticJsonDocument<384> doc;
+  doc["device_id"] = "SAFE-001";
+  doc["update_id"] = updateId;
+  doc["status"] = status;
+  doc["message"] = message.substring(0, 240);
+  String payload;
+  serializeJson(doc, payload);
+  int code = 0;
+  return jarvisBackupBridgePost("/api/jarvis/v1/firmware/backup/status", payload, code);
+}
+
+static bool jarvisBackupBridgeClaim(const String &updateId) {
+  StaticJsonDocument<256> doc;
+  doc["device_id"] = "SAFE-001";
+  doc["update_id"] = updateId;
+  String payload;
+  serializeJson(doc, payload);
+  int code = 0;
+  return jarvisBackupBridgePost("/api/jarvis/v1/firmware/backup/claim", payload, code);
+}
+
+static void jarvisBackupRomFail(const String &updateId, const String &reason, bool recoverRom) {
+  if (recoverRom) backupRestoreAfterFlashFailure();
+  jarvisBackupBridgeReport(updateId, "failed", reason);
+  Serial.printf("[JARVIS BAK ROM] FAILED update=%s reason=%s stage=%s\n",
+      updateId.c_str(), reason.c_str(), backupRomLastStage);
+}
+
+void jarvisBackupRomOtaTick() {
+  if (!IS_MAIN_DEVICE || strlen(SAFE_ELEC_DEVICE_TOKEN) < 32 ||
+      WiFi.status() != WL_CONNECTED || time(nullptr) < 1700000000) return;
+  if (backupFlashSession || backupRomFlashActive) return;
+
+  // Do not claim an update until both the local discovery beacon and UART heartbeat
+  // confirm that this exact BACKUP is reachable and can be reset safely.
+  const uint32_t nowMs = millis();
+  if (backupDiscoveredLastSeen == 0 || nowMs - backupDiscoveredLastSeen > 10000 ||
+      interboardLastAckMs == 0 || nowMs - interboardLastAckMs > HB_TIMEOUT) return;
+
+  static uint32_t lastPoll = 0;
+  if (nowMs - lastPoll < 15000) return;
+  lastPoll = nowMs;
+
+  WiFiClientSecure pendingClient;
+  pendingClient.useBuiltinCACertBundle();
+  HTTPClient pendingHttp;
+  pendingHttp.setConnectTimeout(8000);
+  pendingHttp.setTimeout(10000);
+  const String pendingUrl = String(CLOUD_BASE) +
+      "/api/jarvis/v1/firmware/backup/pending?device_id=SAFE-001";
+  if (!pendingHttp.begin(pendingClient, pendingUrl)) return;
+  pendingHttp.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
+  const int pendingCode = pendingHttp.GET();
+  if (pendingCode != HTTP_CODE_OK) {
+    pendingHttp.end();
+    return;
+  }
+  const String pendingBody = pendingHttp.getString();
+  pendingHttp.end();
+
+  DynamicJsonDocument root(3072);
+  if (deserializeJson(root, pendingBody) != DeserializationError::Ok ||
+      !root["ok"].as<bool>() || !root["pending"].as<bool>()) return;
+
+  JsonObjectConst manifest = root["authorization"].as<JsonObjectConst>();
+  const String firmwareUrl = root["firmware_url"] | "";
+  const String targetVersion = manifest["firmware_version"] | "";
+  String updateId, unusedUrl, nonce, expectedSha256;
+  uint32_t expectedSize = 0;
+  if (!jarvisVerifyFirmwareManifestForDevice(manifest, "SAFE-001-BAK",
+      updateId, unusedUrl, nonce, expectedSize, expectedSha256) ||
+      targetVersion.length() == 0 || firmwareUrl.length() < 40) {
+    Serial.println("[JARVIS BAK ROM] rejected invalid/expired BACKUP manifest");
+    return;
+  }
+
+  String baseUrl = String(CLOUD_BASE);
+  while (baseUrl.endsWith("/")) baseUrl.remove(baseUrl.length() - 1);
+  const String expectedUrl = baseUrl +
+      "/api/jarvis/v1/firmware/backup/download/" + updateId + "?device_id=SAFE-001";
+  if (firmwareUrl != expectedUrl) {
+    Serial.println("[JARVIS BAK ROM] rejected unexpected firmware download URL");
+    return;
+  }
+
+  Preferences prefs;
+  if (!prefs.begin("jarvis-ota", false)) return;
+  const String previousNonce = prefs.getString("backup_last_nonce", "");
+  prefs.end();
+  if (nonce == previousNonce) {
+    Serial.println("[JARVIS BAK ROM] rejected replayed BACKUP nonce");
+    return;
+  }
+
+  if (!jarvisBackupBridgeClaim(updateId)) {
+    Serial.println("[JARVIS BAK ROM] JARVIS claim failed; no ROM action");
+    return;
+  }
+  if (!prefs.begin("jarvis-ota", false)) {
+    jarvisBackupRomFail(updateId, "BACKUP_NONCE_STORAGE_UNAVAILABLE", false);
+    return;
+  }
+  prefs.putString("backup_last_nonce", nonce);
+  prefs.end();
+  if (!jarvisBackupBridgeReport(updateId, "receiving", "MASTER started BACKUP Application download")) {
+    jarvisBackupRomFail(updateId, "BACKUP_RECEIVING_STATUS_NOT_RECORDED", false);
+    return;
+  }
+
+  // Hold the Application image in PSRAM/RAM so SHA-256 is verified before
+  // entering ROM download mode or erasing any BACKUP flash sector.
+  uint8_t *firmware = (uint8_t *)ps_malloc(expectedSize);
+  if (!firmware) firmware = (uint8_t *)malloc(expectedSize);
+  if (!firmware) {
+    jarvisBackupRomFail(updateId, "BACKUP_FIRMWARE_BUFFER_ALLOCATION_FAILED", false);
+    return;
+  }
+
+  bool downloadOk = false;
+  WiFiClientSecure downloadClient;
+  downloadClient.useBuiltinCACertBundle();
+  HTTPClient downloadHttp;
+  downloadHttp.setConnectTimeout(12000);
+  downloadHttp.setTimeout(20000);
+  if (downloadHttp.begin(downloadClient, firmwareUrl)) {
+    downloadHttp.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
+    const int responseCode = downloadHttp.GET();
+    const int contentLength = downloadHttp.getSize();
+    if (responseCode == HTTP_CODE_OK && contentLength >= 0 &&
+        (uint32_t)contentLength == expectedSize) {
+      NetworkClient *stream = downloadHttp.getStreamPtr();
+      uint32_t received = 0;
+      uint32_t lastProgress = millis();
+      downloadOk = true;
+      while (received < expectedSize) {
+        const int availableBytes = stream ? stream->available() : 0;
+        if (availableBytes > 0) {
+          const size_t wanted = (size_t)min((uint32_t)4096,
+              min((uint32_t)availableBytes, expectedSize - received));
+          const size_t count = stream->readBytes(firmware + received, wanted);
+          if (count == 0) { downloadOk = false; break; }
+          received += (uint32_t)count;
+          lastProgress = millis();
+          esp_task_wdt_reset();
+        } else {
+          if (!downloadHttp.connected() || millis() - lastProgress > 30000) {
+            downloadOk = false;
+            break;
+          }
+          vTaskDelay(pdMS_TO_TICKS(10));
+        }
+      }
+      downloadOk = downloadOk && received == expectedSize;
+    }
+    downloadHttp.end();
+  }
+  if (!downloadOk) {
+    free(firmware);
+    jarvisBackupRomFail(updateId, "BACKUP_FIRMWARE_DOWNLOAD_INCOMPLETE", false);
+    return;
+  }
+
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  bool hashOk = mbedtls_sha256_starts(&sha, 0) == 0;
+  for (uint32_t offset = 0; hashOk && offset < expectedSize; ) {
+    const size_t count = (size_t)min((uint32_t)4096, expectedSize - offset);
+    hashOk = mbedtls_sha256_update(&sha, firmware + offset, count) == 0;
+    offset += (uint32_t)count;
+  }
+  unsigned char digest[32] = {};
+  if (hashOk) hashOk = mbedtls_sha256_finish(&sha, digest) == 0;
+  mbedtls_sha256_free(&sha);
+  String actualSha256;
+  static const char hex[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof(digest); ++i) {
+    actualSha256 += hex[digest[i] >> 4];
+    actualSha256 += hex[digest[i] & 0x0F];
+  }
+  if (!hashOk || actualSha256 != expectedSha256) {
+    free(firmware);
+    jarvisBackupRomFail(updateId, "BACKUP_FIRMWARE_SHA256_MISMATCH", false);
+    return;
+  }
+
+  MD5Builder romMd5;
+  romMd5.begin();
+  romMd5.add(firmware, expectedSize);
+  romMd5.calculate();
+  const String expectedMd5 = romMd5.toString();
+
+  backupRomLastStage = "JARVIS_ENTER_BACKUP_ROM";
+  if (!backupEnterRomBootloader()) {
+    free(firmware);
+    jarvisBackupRomFail(updateId, "BACKUP_ROM_SYNC_OR_SPI_INIT_FAILED", true);
+    return;
+  }
+  backupFlashSession = true;
+  backupRomLastStage = "JARVIS_FLASH_BEGIN_APPLICATION";
+  if (!backupRomFlashBegin(0x10000UL, expectedSize)) {
+    free(firmware);
+    jarvisBackupRomFail(updateId, "BACKUP_ROM_FLASH_BEGIN_FAILED", true);
+    return;
+  }
+
+  uint8_t block[1024];
+  uint32_t sequence = 0;
+  bool flashOk = true;
+  for (uint32_t offset = 0; offset < expectedSize; offset += sizeof(block)) {
+    memset(block, 0xFF, sizeof(block));
+    const size_t count = (size_t)min((uint32_t)sizeof(block), expectedSize - offset);
+    memcpy(block, firmware + offset, count);
+    if (!backupRomFlashBlock(sequence++, block, sizeof(block))) {
+      flashOk = false;
+      backupRomLastStage = "JARVIS_FLASH_DATA_FAILED";
+      break;
+    }
+    esp_task_wdt_reset();
+  }
+  free(firmware);
+  if (!flashOk) {
+    jarvisBackupRomFail(updateId, "BACKUP_ROM_FLASH_DATA_FAILED", true);
+    return;
+  }
+
+  backupRomLastStage = "JARVIS_VERIFY_ROM_MD5";
+  if (!backupRomVerifyMd5(0x10000UL, expectedSize, expectedMd5)) {
+    jarvisBackupRomFail(updateId, "BACKUP_ROM_MD5_MISMATCH", true);
+    return;
+  }
+
+  const bool verifiedRecorded = jarvisBackupBridgeReport(
+      updateId, "verified", "MASTER verified SHA-256 and BACKUP ROM flash MD5");
+  const uint32_t rebootStartedAt = millis();
+  backupRomLastStage = "JARVIS_FLASH_END_REBOOT";
+  const bool rebootOk = backupExitRomBootloader();
+  if (!rebootOk) {
+    jarvisBackupRomFail(updateId, "BACKUP_ROM_FLASH_END_FAILED", true);
+    return;
+  }
+  if (!verifiedRecorded) {
+    jarvisBackupBridgeReport(updateId, "failed", "BACKUP verification audit could not be recorded");
+    Serial.println("[JARVIS BAK ROM] flash verified but JARVIS verification audit failed");
+    return;
+  }
+
+  // Completion is reported only after a fresh post-reboot discovery beacon and UART ACK
+  // show the expected BACKUP firmware version. A ROM MD5 pass alone is not boot confirmation.
+  const uint32_t waitStartedAt = millis();
+  bool bootConfirmed = false;
+  while (millis() - waitStartedAt < 45000) {
+    const uint32_t checkMs = millis();
+    if (backupDiscoveredLastSeen >= rebootStartedAt &&
+        checkMs - backupDiscoveredLastSeen <= 10000 &&
+        backupDiscoveredVersion == targetVersion &&
+        interboardLastAckMs >= rebootStartedAt &&
+        checkMs - interboardLastAckMs <= HB_TIMEOUT) {
+      bootConfirmed = true;
+      break;
+    }
+    esp_task_wdt_reset();
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+  if (!bootConfirmed) {
+    jarvisBackupRomFail(updateId, "BACKUP_POST_REBOOT_VERSION_OR_HEARTBEAT_NOT_CONFIRMED", false);
+    return;
+  }
+  if (!jarvisBackupBridgeReport(updateId, "completed", "BACKUP rebooted; expected firmware version and UART heartbeat confirmed")) {
+    Serial.println("[JARVIS BAK ROM] boot confirmed; completion audit pending");
+    return;
+  }
+  Serial.printf("[JARVIS BAK ROM] PASS update=%s version=%s bytes=%lu SHA256+ROM_MD5+BOOT confirmed\n",
+      updateId.c_str(), targetVersion.c_str(), (unsigned long)expectedSize);
 }
 
 // Dedicated ROM SYNC diagnostic. Does not call FLASH_BEGIN or write flash.
