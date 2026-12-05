@@ -1838,6 +1838,11 @@ function getSensorIcon(s){
   if(s.ok===false) return '❌';
   return '⏳';
 }
+function escapeHtml(value){
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[char]);
+}
 function collectSearchValues(value, parts, depth=0){
   if(value === null || value === undefined || depth > 8) return;
   if(Array.isArray(value)){
@@ -1946,10 +1951,10 @@ function render(list){
               ['แรงดันกราวด์ (V)', d.gnd_voltage_v],
               ['ความสว่าง (lux)', d.telemetry_payload?.light_lux]
             ].filter(([,value]) => value !== null && value !== undefined && value !== '')
-             .map(([label,value]) => `<div class="item"><span>${label}</span><br><b>${String(value)}</b></div>`).join('')}
+             .map(([label,value]) => `<div class="item"><span>${label}</span><br><b>${escapeHtml(value)}</b></div>`).join('')}
           </div>
-          <div class="row">🌐 IP: <b>${d.ip_address || d.telemetry_payload?.ip_address || '-'}</b> · Firmware: <b>${d.firmware_version || d.telemetry_payload?.firmware_version || '-'}</b> · การเชื่อมต่อ: <b>${d.connection_type || '-'}</b></div>
-          <div class="row">🕒 รับข้อมูลล่าสุด: <b>${d.telemetry_received_at || '-'}</b></div>
+          <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · Firmware: <b>${escapeHtml(d.firmware_version || d.telemetry_payload?.firmware_version || '-')}</b> · การเชื่อมต่อ: <b>${d.connection_type || '-'}</b></div>
+          <div class="row">🕒 รับข้อมูลล่าสุด: <b>${escapeHtml(d.telemetry_received_at || '-')}</b></div>
           <b>🔌 สถานะโซนและรีเลย์</b>
           <div class="grid">
             ${[1,2,3,4,5,6].map(i=>{
@@ -1957,7 +1962,7 @@ function render(list){
               const name=d.telemetry_payload?.['z_name_'+i] || ('โซน '+i);
               const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'UNKNOWN';
               const gpio=d.relay_gpio_levels?.[zone] || 'UNKNOWN';
-              return `<div class="item"><b>${name}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
+              return `<div class="item"><b>${escapeHtml(name)}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
             }).join('')}
           </div>
         </div>
