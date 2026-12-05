@@ -54,3 +54,27 @@ grant all on public.safe_elec_service_staff to service_role;
 grant all on public.safe_elec_service_tickets to service_role;
 grant all on public.safe_elec_service_knowledge to service_role;
 grant all on public.safe_elec_service_parts to service_role;
+
+-- Initial answers are curated from the existing SAFE-ELEC application behavior.
+insert into public.safe_elec_service_knowledge(category,title,answer,keywords,audience,published,created_by)
+select v.category,v.title,v.answer,v.keywords,v.audience,true,'system-bootstrap'
+from (values
+ ('device_status','ความหมายของ MAIN และ BACKUP',
+  'MAIN คืออุปกรณ์หลัก ส่วน BACKUP คืออุปกรณ์สำรอง สถานะในหน้าเว็บแสดงตามข้อมูลที่ระบบได้รับจริง หาก BACKUP ออฟไลน์หรือยังไม่มีข้อมูล ให้แจ้งฝ่ายช่างตรวจสอบการสื่อสารก่อนสรุปว่าอุปกรณ์เสีย',
+  array['MAIN','MASTER','BACKUP','ตัวหลัก','ตัวสำรอง','ออฟไลน์'],'both'),
+ ('device_status','การแปลผลสถานะออนไลน์และออฟไลน์',
+  'ระบบถือว่าข้อมูลอุปกรณ์เก่ากว่า 90 วินาทีเป็นข้อมูลไม่สดและแสดงสถานะออฟไลน์ การออฟไลน์เพียงอย่างเดียวไม่ได้ยืนยันว่าอุปกรณ์เสีย อาจเกิดจากการเชื่อมต่อหรือไม่มีข้อมูลส่งเข้าระบบ ให้ฝ่ายช่างตรวจสอบเพิ่มเติม',
+  array['ออนไลน์','ออฟไลน์','90 วินาที','ข้อมูลค้าง','telemetry','ไม่ส่งข้อมูล'],'both'),
+ ('relay_control','คำสั่งเปิดปิดรีเลย์และการยืนยันผล',
+  'การกด ON หรือ OFF เป็นการส่งคำสั่งที่ต้องการไปยังระบบเท่านั้น การตอบรับคำสั่งจากเว็บยังไม่ใช่การยืนยันว่ารีเลย์ที่บอร์ดทำงานจริง ต้องรอข้อมูลสถานะที่อุปกรณ์ส่งกลับมายืนยัน หากสถานะไม่เปลี่ยนให้ส่งเรื่องฝ่ายช่าง',
+  array['รีเลย์','relay','ON','OFF','คำสั่ง','ยืนยัน','สถานะบอร์ด'],'both'),
+ ('zone_labels','การตั้งชื่อโซน Z1 ถึง Z6',
+  'ลูกค้าสามารถตั้งชื่อโซน Z1 ถึง Z6 ได้ ชื่อจะบันทึกแยกตามรหัสลูกค้าและใช้ร่วมกันระหว่างอุปกรณ์ MAIN และ BACKUP การเปลี่ยนชื่อเป็นเพียงป้ายกำกับบนหน้าเว็บ ไม่ได้เปลี่ยนการต่อสาย GPIO หรือการทำงานของวงจร',
+  array['ชื่อโซน','Z1','Z2','Z3','Z4','Z5','Z6','ตั้งชื่อ','MAIN','BACKUP'],'both'),
+ ('safety','เมื่อสงสัยว่าอุปกรณ์หรือระบบไฟฟ้าขัดข้อง',
+  'หากพบกลิ่นไหม้ ความร้อนผิดปกติ ประกายไฟ หรืออุปกรณ์ทำงานผิดปกติ อย่าเปิดตู้หรือสัมผัสวงจรภายในด้วยตนเอง ให้หยุดใช้งานเฉพาะเมื่อทำได้อย่างปลอดภัย และติดต่อฝ่ายบริการลูกค้าเพื่อส่งต่อฝ่ายช่าง การตรวจและซ่อมภายในต้องทำโดยช่างที่มีความชำนาญ',
+  array['อุปกรณ์เสีย','กลิ่นไหม้','ความร้อน','ประกายไฟ','ไฟฟ้าขัดข้อง','ซ่อม','ความปลอดภัย'],'both')
+) as v(category,title,answer,keywords,audience)
+where not exists (
+ select 1 from public.safe_elec_service_knowledge k where k.title=v.title
+);
