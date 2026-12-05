@@ -156,6 +156,43 @@ class MissingTelemetryTests(unittest.TestCase):
         self.assertIsNone(device["v_l1_l2"])
         self.assertIsNone(device["gnd_resistance_ohm"])
 
+    def test_dashboard_first_paint_includes_controls_and_sensor_data(self):
+        device = copy.deepcopy(main.TEMPLATE)
+        device.update({
+            "device_id": "SAFE-001",
+            "customer_id": "CUST-0891",
+            "site_name": "แผงหลัก อาคารหลัก",
+            "province": "ขอนแก่น",
+            "role": "MASTER",
+            "is_online": True,
+            "firmware_version": "V4.2-R1-MAIN",
+            "last_updated": "10:35:46",
+            "telemetry_payload": {
+                "z_name_1": "ไฟหน้าร้านใต้กันสาด",
+                "sens_current": "L1 2.7 A | L2 2.1 A | L3 2.2 A",
+                "sens_temp": "30.6 °C",
+            },
+            "relay_state": {f"z{i}": False for i in range(1, 7)},
+            "relay_gpio_levels": {f"z{i}": "LOW" for i in range(1, 7)},
+        })
+        main.devices.append(device)
+        try:
+            with patch.object(main, "sync_safe_elec_device_registry"):
+                client = main.app.test_client()
+                with client.session_transaction() as session:
+                    session["username"] = "admin"
+                    session["cust_id"] = "ALL"
+                    session["name"] = "ผู้ดูแลระบบ"
+                response = client.get("/dashboard")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("Z1".encode("utf-8"), response.data)
+            self.assertIn("ไฟหน้าร้านใต้กันสาด".encode("utf-8"), response.data)
+            self.assertIn("L1 2.7 A".encode("utf-8"), response.data)
+            self.assertIn("GPIO11".encode("utf-8"), response.data)
+            self.assertNotIn("ตัวหลักเสีย สำรองทำงานแทนทันที".encode("utf-8"), response.data)
+        finally:
+            main.devices[:] = self.original_devices
+
     def test_dashboard_server_renders_only_devices_in_the_logged_in_customer_scope(self):
         visible = copy.deepcopy(main.TEMPLATE)
         visible.update({

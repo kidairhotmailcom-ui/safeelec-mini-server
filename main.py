@@ -1698,6 +1698,12 @@ def logout():
 def dashboard():
     if "username" not in session:
         return redirect("/login")
+    # Rehydrate the server-rendered first paint from the existing SAFE-ELEC registry.
+    # This keeps the dashboard useful even before client-side API rendering completes.
+    try:
+        sync_safe_elec_device_registry(timeout=2)
+    except Exception as exc:
+        print(f"[SAFE_ELEC] initial dashboard registry refresh failed: {type(exc).__name__}")
     username = str(session.get("username", "")).strip()
     customer_scope = str(session.get("cust_id") or USER_DB.get(username, {}).get("customer_id") or "").strip()
     if customer_scope == "ALL":
@@ -1764,7 +1770,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 </head>
 <body>
 <h1>⚡ SAFE-ELEC Smart Energy System</h1>
-<div class="ver">รองรับระบบคู่ขนาน ESP — ตัวหลักเสีย สำรองทำงานแทนทันที ✅</div>
+<div class="ver">ระบบคู่ขนาน MAIN / BACKUP — แสดงสถานะตามข้อมูลที่อุปกรณ์ส่งมาจริง</div>
 <div class="user-bar">
   👤 {{session['name']}}
   <a href="/api/report-excel" class="btn-report">📊 ดาวน์โหลดรายงาน</a>
@@ -1785,10 +1791,38 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
   {% if initial_devices %}
     {% for device in initial_devices %}
     <div class="card {{ 'online' if device.get('is_online') else 'offline' }}">
-      <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}</div>
+      <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}{% if device.get('role') == 'MASTER' %}<span class="badge badge-master">ตัวหลัก</span>{% elif device.get('role') == 'BACKUP' %}<span class="badge badge-backup">สำรอง</span>{% endif %}</div>
       <div class="meta">{{ device.get('site_name', '-') }}{% if is_admin %} · ลูกค้า {{ device.get('customer_id', '-') }}{% endif %} · {{ device.get('province', '-') }}</div>
       <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b> · Firmware: {{ device.get('firmware_version', '-') or '-' }}</div>
       <div class="row">รับข้อมูลล่าสุด: {{ device.get('last_updated', '-') or '-' }}</div>
+      <details class="section" open>
+        <summary><b>🔧 รีเลย์ 6 ช่องและข้อมูลเซ็นเซอร์</b></summary>
+        <div class="grid">
+          {% for i in range(1, 7) %}
+            {% set zone = 'z' ~ i %}
+            {% set actual = (device.get('relay_state') or {}).get(zone) %}
+            {% set gpio = (device.get('relay_gpio_levels') or {}).get(zone, 'UNKNOWN') %}
+            {% set zone_name = (device.get('telemetry_payload') or {}).get('z_name_' ~ i, 'โซน ' ~ i) %}
+            <div class="item">
+              <b>{{ zone|upper }} — {{ zone_name }}</b>
+              <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
+              <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ gpio or 'UNKNOWN' }}</div>
+              <button type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true)">ON</button>
+              <button type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false)">OFF</button>
+            </div>
+          {% endfor %}
+        </div>
+        {% set payload = device.get('telemetry_payload') or {} %}
+        <b>📊 ข้อมูลเซ็นเซอร์ล่าสุด</b>
+        <div class="grid">
+          <div class="item">อุณหภูมิ: {{ payload.get('sens_temp', device.get('current_temp', 'ไม่มีข้อมูล')) }}</div>
+          <div class="item">ความชื้น: {{ payload.get('humidity', device.get('humidity', 'ไม่มีข้อมูล')) }}</div>
+          <div class="item">กระแส 3 เฟส: {{ payload.get('sens_current', 'ไม่มีข้อมูล') }}</div>
+          <div class="item">แรงดัน: {{ payload.get('sens_volt', 'ไม่มีข้อมูล') }}</div>
+          <div class="item">กราวด์: {{ payload.get('sens_ground', 'ไม่มีข้อมูล') }}</div>
+          <div class="item">ความสว่าง: {{ payload.get('light_lux', 'ไม่มีข้อมูล') }}</div>
+        </div>
+      </details>
     </div>
     {% endfor %}
   {% else %}
