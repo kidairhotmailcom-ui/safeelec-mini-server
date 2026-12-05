@@ -1814,7 +1814,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
             {% set zone = 'z' ~ i %}
             {% set actual = (device.get('relay_state') or {}).get(zone) %}
             {% set gpio = (device.get('relay_gpio_levels') or {}).get(zone, 'UNKNOWN') %}
-            {% set zone_name = (device.get('telemetry_payload') or {}).get('z_name_' ~ i, 'โซน ' ~ i) %}
+            {% set zone_name = (device.get('telemetry_payload') or {}).get('z_name_' ~ i, 'โซน ' ~ i) %}{% if 'เธ' in zone_name %}{% set zone_name = ['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'][i] %}{% endif %}
             <div class="item">
               <b>{{ zone|upper }} — {{ zone_name }}</b>
               <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
@@ -1995,7 +1995,8 @@ function render(list){
               const label=actual===true?'ON':actual===false?'OFF':'UNKNOWN';
               const command=desired===true?'ON':desired===false?'OFF':'UNKNOWN';
               const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
-              const zoneName=d.telemetry_payload?.['z_name_'+i] || names[i];
+              const reportedName=d.telemetry_payload?.['z_name_'+i];
+              const zoneName=reportedName && !String(reportedName).includes('เธ') ? reportedName : names[i];
               return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
                 '<div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',true,this)">ON</button>' +
                 '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
@@ -2009,9 +2010,14 @@ function render(list){
                 const shown = k === 'sens_heat'
                   ? { ...s, name: 'แรงดันไฟ (ค่ากำหนด)', value: 320, unit: 'V', ok: null }
                   : s;
+                const rawValue = String(shown.value ?? '');
+                const unit = String(shown.unit || '');
+                const displayValue = unit && rawValue.trim().toLowerCase().endsWith(unit.toLowerCase())
+                  ? rawValue.trim().slice(0, -unit.length).trim()
+                  : rawValue;
                 return `
                 <div class="item ${shown.ok === true ? 'ok' : shown.ok === false ? 'dang' : 'warn'}">
-                  ${getSensorIcon(shown)} ${shown.name}<br><b>${shown.value}${shown.unit ? " " + shown.unit : ""}</b>
+                  ${getSensorIcon(shown)} ${shown.name}<br><b>${displayValue}${unit ? " " + unit : ""}</b>
                 </div>`;
               }).join('')}
           </div>
@@ -2048,7 +2054,8 @@ function render(list){
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i;
               const defaultNames=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
-              const name=d.telemetry_payload?.['z_name_'+i] || defaultNames[i];
+              const reportedName=d.telemetry_payload?.['z_name_'+i];
+              const name=reportedName && !String(reportedName).includes('เธ') ? reportedName : defaultNames[i];
               const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'UNKNOWN';
               const gpio=d.relay_gpio_levels?.[zone] || 'UNKNOWN';
               return `<div class="item"><b>${escapeHtml(name)}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
