@@ -7,6 +7,14 @@ import main
 class ZoneLabelApiTests(unittest.TestCase):
     def setUp(self):
         self.client = main.app.test_client()
+        self.original_before_request = {
+            key: list(callbacks) for key, callbacks in main.app.before_request_funcs.items()
+        }
+        main.app.before_request_funcs[None] = []
+
+    def tearDown(self):
+        main.app.before_request_funcs.clear()
+        main.app.before_request_funcs.update(self.original_before_request)
 
     def login_as_customer(self, customer_id="CUST-0891"):
         with self.client.session_transaction() as session:
