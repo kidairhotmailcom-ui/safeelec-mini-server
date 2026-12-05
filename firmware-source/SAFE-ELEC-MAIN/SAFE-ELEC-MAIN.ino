@@ -33,10 +33,10 @@
 #include "BackupRomFlasher.h"
 #include "secrets.h"
 
-// ROM UART1 uses the board TX/RX pins GPIO43/44. Keep Serial on the
-// ESP32-S3 Hardware CDC/JTAG USB interface, never UART0 on those pins.
+// Keep diagnostic Serial on native USB CDC. The inter-board links use only
+// the board-labelled TX/RX terminals; do not hard-code or assume GPIO numbers.
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || !ARDUINO_USB_CDC_ON_BOOT || !defined(ARDUINO_USB_MODE) || !ARDUINO_USB_MODE
-#error "SAFE-ELEC requires USBMode=hwcdc so Serial does not share GPIO43/44 with BACKUP ROM UART1."
+#error "SAFE-ELEC requires USBMode=hwcdc so diagnostic Serial does not take over the board TX/RX terminals."
 #endif
 
 // ==============================================================
@@ -2288,8 +2288,7 @@ bool backupEnterRomBootloader() {
 
   // Physical link: MASTER TX->BACKUP RX; MASTER RX->BACKUP TX; GND->GND.
   // GPIO0->GPIO0 direct open-drain; RST/EN uses PC817 driven by SR3 Q6.
-  Serial.printf("[BAK-ROM] LINK TX=%d RX=%d baud=%lu BOOT=GPIO%d-DIRECT RST=SR3_Q%d\n",
-                BACKUP_UART_TX_PIN, BACKUP_UART_RX_PIN,
+  Serial.printf("[BAK-ROM] LINK TX=BOARD_TX RX=BOARD_RX baud=%lu BOOT=GPIO%d-DIRECT RST=SR3_Q%d\n",
                 (unsigned long)BACKUP_UART_BAUD,
                 BACKUP_BOOT_CTRL_PIN, BACKUP_EN_CTRL_SR3);
   backupBootAssert();  // BACKUP GPIO0 LOW
