@@ -292,6 +292,8 @@ static bool jarvisFirmwareDownloadAndInstall(
 }
 
 static void jarvisFirmwareOtaTick() {
+  // BACKUP receives Application images only through MASTER ROM UART.
+  if (!IS_MAIN_DEVICE) return;
   static uint32_t lastPoll = 0;
   if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32 || WiFi.status() != WL_CONNECTED) return;
   if (millis() - lastPoll < 60000) return;
