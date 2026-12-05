@@ -45,7 +45,7 @@ build_sketch() {
   local role_define="$3"
   local sketch="$ROOT/firmware-source/$folder"
   local secrets="$sketch/secrets.h"
-  local build_path="$BUILD_DIR/$role"
+  local build_path="$BUILD_DIR/shared"
 
   if [ -e "$secrets" ]; then
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
