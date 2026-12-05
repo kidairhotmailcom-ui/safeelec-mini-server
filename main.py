@@ -422,7 +422,7 @@ TEMPLATE = {
     "is_online": False, "status_summary": "offline",
     "last_alert_sent": None,
     "role": "UNKNOWN", "is_master": False,
-    "backup_active": False, "partner_online": True, "partner_id": "",
+    "backup_active": False, "partner_online": None, "partner_id": "",
     "current_temp": None, "humidity": None, "power_status": "MAIN AC",
     "wiring_fault": False, "critical_shutdown": False,
     "relay_state": {"z1": None, "z2": None, "z3": None, "z4": None, "z5": None, "z6": None},
@@ -694,8 +694,8 @@ def generate_excel_report():
         ws2.write(row, 12, d.get("z2_a", "-"), fmt_center)
         ws2.write(row, 13, d.get("z3_v", "-"), fmt_center)
         ws2.write(row, 14, d.get("z3_a", "-"), fmt_center)
-        ws2.write(row, 15, "✅ ปกติ" if d.get("balance_3ph_ok") else "⚠️ ไม่สมดุล", fmt_center)
-        ws2.write(row, 16, "✅ ปกติ" if d.get("z_balance_ok") else "⚠️ ไม่สมดุล", fmt_center)
+        ws2.write(row, 15, "⏳ รอข้อมูล" if d.get("balance_3ph_ok") is None else "✅ ปกติ" if d.get("balance_3ph_ok") else "⚠️ ไม่สมดุล", fmt_center)
+        ws2.write(row, 16, "⏳ รอข้อมูล" if d.get("z_balance_ok") is None else "✅ ปกติ" if d.get("z_balance_ok") else "⚠️ ไม่สมดุล", fmt_center)
         ws2.write(row, 17, d.get("power_status", "-"), fmt_center)
         ws2.write(row, 18, "ON" if any(v is True for v in (d.get("relay_state") or {}).values()) else "OFF/UNKNOWN", fmt_center)
         ws2.write(row, 19, "ล็อก" if d.get("safety_lock") else "ปกติ", fmt_center)
@@ -779,10 +779,16 @@ def check_dual_backup(dev):
     is_active = dev.get("backup_active", False)
     partner_online = dev.get("partner_online", True)
     if role == "MASTER":
-        dev["sensors"]["dualmode"]["value"] = "ตัวหลัก"
-        dev["sensors"]["dualmode"]["ok"] = partner_online
-        if not partner_online:
+        if partner_online is True:
+            dev["sensors"]["dualmode"]["value"] = "ตัวหลัก — พบตัวสำรอง"
+            dev["sensors"]["dualmode"]["ok"] = True
+        elif partner_online is False:
+            dev["sensors"]["dualmode"]["value"] = "ตัวหลัก — ไม่พบตัวสำรอง"
+            dev["sensors"]["dualmode"]["ok"] = False
             faults.append("⚠️ ไม่พบตัวสำรอง — ตรวจสอบการเชื่อมต่อ")
+        else:
+            dev["sensors"]["dualmode"]["value"] = "รอข้อมูลสถานะตัวสำรอง"
+            dev["sensors"]["dualmode"]["ok"] = None
     elif role == "BACKUP":
         if is_active:
             dev["sensors"]["dualmode"]["value"] = "ทำงานแทนหลัก ⚡"
