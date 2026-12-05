@@ -205,10 +205,10 @@ float HUMI_HIGH_LIMIT       = 75.0;
 #define ESTOP_ACTIVE_LEVEL  LOW
 
 // ---------- SAFE-ELEC V4.2: inter-board UART heartbeat ----------
-// Use the ESP32-S3 board-labelled TX/RX pins on both boards.
-// MASTER TX -> BACKUP RX; MASTER RX <- BACKUP TX; GND shared.
-#define INTERBOARD_UART_TX_PIN TX
-#define INTERBOARD_UART_RX_PIN RX
+// Confirmed inter-board wiring: MASTER TX GPIO17 -> BACKUP RX GPIO18;
+// BACKUP TX GPIO17 -> MASTER RX GPIO18; GND shared.
+#define INTERBOARD_UART_TX_PIN 17
+#define INTERBOARD_UART_RX_PIN 18
 #define INTERBOARD_UART_BAUD   115200
 #ifndef SAFE_ELEC_DEVICE_TOKEN
 #define SAFE_ELEC_DEVICE_TOKEN ""
@@ -936,7 +936,7 @@ void initBackupSystem() {
 
   if (IS_MAIN_DEVICE) Serial.println("[SYSTEM] เปิดบทบาท MASTER");
   else Serial.println("[SYSTEM] เปิดบทบาท BACKUP — รอ PING จาก MASTER");
-  Serial.printf("[LINK] UART2 ready: board TX/RX labels, baud=%lu\n", (unsigned long)INTERBOARD_UART_BAUD);
+  Serial.printf("[LINK] UART2 ready: TX=GPIO%d RX=GPIO%d baud=%lu\n", INTERBOARD_UART_TX_PIN, INTERBOARD_UART_RX_PIN, (unsigned long)INTERBOARD_UART_BAUD);
 }
 
 void sendHeartbeat() {
