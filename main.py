@@ -1706,6 +1706,50 @@ def logout():
     session.clear()
     return redirect("/login")
 
+
+@app.route("/api/zone-labels", methods=["GET", "POST"])
+def zone_labels_api():
+    if "username" not in session:
+        return jsonify({"ok": False, "error": "AUTH_REQUIRED"}), 401
+    username = str(session.get("username", "")).strip()
+    customer_scope = str(session.get("cust_id") or USER_DB.get(username, {}).get("customer_id") or "").strip()
+    data = (request.get_json(silent=True) or {}) if request.method == "POST" else {}
+    customer_id = str((data.get("customer_id") if request.method == "POST" else request.args.get("customer_id")) or "").strip()
+    if not customer_id:
+        return jsonify({"ok": False, "error": "CUSTOMER_ID_REQUIRED"}), 400
+    if customer_scope != "ALL" and customer_id != customer_scope:
+        return jsonify({"ok": False, "error": "DEVICE_OUTSIDE_CUSTOMER_SCOPE"}), 403
+    if not _db_enabled():
+        return jsonify({"ok": False, "error": "ZONE_LABEL_STORAGE_UNAVAILABLE"}), 503
+    endpoint = f"{SUPABASE_URL}/rest/v1/safe_elec_zone_labels"
+    if request.method == "GET":
+        try:
+            response = requests.get(endpoint, headers=_db_headers(),
+                params={"customer_id": f"eq.{customer_id}", "select": "zone,label", "order": "zone.asc"}, timeout=8)
+            response.raise_for_status()
+            return jsonify({"ok": True, "customer_id": customer_id,
+                "labels": {row["zone"]: row["label"] for row in response.json()}})
+        except Exception as exc:
+            print(f"[SAFE_ELEC] zone-label read failed: {type(exc).__name__}")
+            return jsonify({"ok": False, "error": "ZONE_LABEL_READ_FAILED"}), 503
+    zone = str(data.get("zone", "")).strip().lower()
+    label = str(data.get("label", "")).strip()
+    if zone not in {f"z{i}" for i in range(1, 7)}:
+        return jsonify({"ok": False, "error": "INVALID_ZONE"}), 400
+    if not label or len(label) > 80:
+        return jsonify({"ok": False, "error": "LABEL_MUST_BE_1_TO_80_CHARACTERS"}), 400
+    try:
+        response = requests.post(endpoint, params={"on_conflict": "customer_id,zone"},
+            headers={**_db_headers(), "Prefer": "resolution=merge-duplicates,return=representation"},
+            json={"customer_id": customer_id, "zone": zone, "label": label,
+                  "updated_by": username, "updated_at": _now_bangkok().isoformat()}, timeout=8)
+        response.raise_for_status()
+        return jsonify({"ok": True, "customer_id": customer_id, "zone": zone, "label": label})
+    except Exception as exc:
+        print(f"[SAFE_ELEC] zone-label save failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "ZONE_LABEL_SAVE_FAILED"}), 503
+
+
 @app.route("/dashboard")
 def dashboard():
     if "username" not in session:
@@ -1795,7 +1839,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 <div class="search-box">
   <div class="search-input-wrap">
     <span class="search-icon">🔍</span>
-    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ ลูกค้า IP เฟิร์มแวร์ เซ็นเซอร์ ค่าไฟ หรือชื่อโซน...">
+    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ ลูกค้า IP เซ็นเซอร์ ค่าไฟ หรือชื่อโซน...">
   </div>
   <div id="result-info" class="result-info"></div>
 </div>
@@ -1805,7 +1849,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
     <div class="card {{ 'online' if device.get('is_online') else 'offline' }}">
       <div class="name">{{ device.get('device_id', 'ไม่ทราบรหัสอุปกรณ์') }}{% if device.get('role') == 'MASTER' %}<span class="badge badge-master">ตัวหลัก</span>{% elif device.get('role') == 'BACKUP' %}<span class="badge badge-backup">สำรอง</span>{% endif %}</div>
       <div class="meta">{{ device.get('site_name', '-') }}{% if is_admin %} · ลูกค้า {{ device.get('customer_id', '-') }}{% endif %} · {{ device.get('province', '-') }}</div>
-      <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b> · Firmware: {{ device.get('firmware_version', '-') or '-' }}</div>
+      <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b></div>
       <div class="row">รับข้อมูลล่าสุด: {{ device.get('last_updated', '-') or '-' }}</div>
       <details class="section" open>
         <summary><b>🔧 รีเลย์ 6 ช่องและข้อมูลเซ็นเซอร์</b></summary>
@@ -1813,12 +1857,11 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
           {% for i in range(1, 7) %}
             {% set zone = 'z' ~ i %}
             {% set actual = (device.get('relay_state') or {}).get(zone) %}
-            {% set gpio = (device.get('relay_gpio_levels') or {}).get(zone, 'UNKNOWN') %}
-            {% set zone_name = (device.get('telemetry_payload') or {}).get('z_name_' ~ i, 'โซน ' ~ i) %}{% if 'เธ' in zone_name %}{% set zone_name = ['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'][i] %}{% endif %}
             <div class="item">
-              <b>{{ zone|upper }} — {{ zone_name }}</b>
-              <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
-              <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ gpio or 'UNKNOWN' }}</div>
+              <b>{{ zone|upper }}</b>
+              <input class="zone-label-input" data-zone="{{ zone }}" value="" maxlength="80" placeholder="ลูกค้ากรอกชื่อโซน">
+              <button class="save-zone-label" type="button" data-zone="{{ zone }}">บันทึกชื่อโซน</button>
+              <div>สถานะรีเลย์: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}รอข้อมูล{% endif %}</div>
               <div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true,this)">ON</button>
               <button class="relay-btn off" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false,this)">OFF</button></div>
             </div>
@@ -1844,6 +1887,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 <script>
 let all = [];
 let currentView = 'mini';
+let zoneLabelsByCustomer = {};
 const CONFIG_SITE_TYPES = """ + json.dumps(CONFIG["SITE_TYPES"], ensure_ascii=False) + """;
 const IS_ADMIN = """ + ("true" if is_admin else "false") + """;
 
@@ -1881,6 +1925,7 @@ async function load(){
       relay_state: d.relay_state && typeof d.relay_state === 'object' ? d.relay_state : {},
       relay_gpio_levels: d.relay_gpio_levels && typeof d.relay_gpio_levels === 'object' ? d.relay_gpio_levels : {}
     }));
+    await loadZoneLabels();
     applyFilterAndRender();
   } catch (err) {
     const reason = err.name === 'AbortError' ? 'หมดเวลารอ API' : err.message;
@@ -1889,6 +1934,18 @@ async function load(){
       : 'โหลดรายการอุปกรณ์ไม่สำเร็จ (' + reason + ') — กำลังลองใหม่';
     list.innerHTML = '<div class="no-result">ยังไม่สามารถแสดงรายการอุปกรณ์ได้ กรุณาตรวจสอบการเชื่อมต่อ</div>';
   }
+}
+async function loadZoneLabels(){
+  const ids=[...new Set(all.map(d=>String(d.customer_id||'').trim()).filter(Boolean))];
+  const next={};
+  await Promise.all(ids.map(async customerId=>{
+    try{
+      const res=await fetch('/api/zone-labels?customer_id='+encodeURIComponent(customerId),{credentials:'same-origin',cache:'no-store'});
+      const data=await res.json().catch(()=>({}));
+      if(res.ok&&data.ok&&data.labels) next[customerId]=data.labels;
+    }catch(_){}
+  }));
+  zoneLabelsByCustomer=next;
 }
 function telemetryLabel(d){
   if(d.telemetry_status==='live') return '🟢 ข้อมูลล่าสุด ' + d.telemetry_age_seconds + ' วินาที';
@@ -1977,7 +2034,7 @@ function render(list){
     return;
   }
   document.getElementById('list').innerHTML = list.map(d=>`
-    <div class="card ${d.status_summary}">
+    <div class="card ${d.status_summary}" data-customer-id="${escapeHtml(d.customer_id)}">
       <div class="name">${getIcon(d)} ${d.device_id} — ${d.site_name} ${getBadge(d)}</div>
       <div class="meta">${IS_ADMIN ? "🏢 " + escapeHtml(d.customer_id) + " | " : ""}📍 ${escapeHtml(d.province)} | ⏰ ${escapeHtml(d.last_updated)}<br>📡 ${telemetryLabel(d)}</div>
       ${d.partner_online===false && d.role==='MASTER'?'<div class="fbox">⚠️ ไม่พบคู่ขนาน — ตรวจสอบตัวสำรอง</div>':''}
@@ -1991,13 +2048,10 @@ function render(list){
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i; const actual=d.relay_state?.[zone];
               const desired=d.relay_command_state?.[zone];
-              const gpio=d.relay_gpio_levels?.[zone]||'UNKNOWN';
-              const label=actual===true?'ON':actual===false?'OFF':'UNKNOWN';
-              const command=desired===true?'ON':desired===false?'OFF':'UNKNOWN';
-              const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
-              const reportedName=d.telemetry_payload?.['z_name_'+i];
-              const zoneName=reportedName && !String(reportedName).includes('เธ') ? reportedName : names[i];
-              return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
+              const label=actual===true?'ON':actual===false?'OFF':'รอข้อมูล';
+              const command=desired===true?'ON':desired===false?'OFF':'รอข้อมูล';
+              const zoneName=zoneLabelsByCustomer[d.customer_id]?.[zone]||'';
+              return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+'</b><br><input class="zone-label-input" data-zone="'+zone+'" maxlength="80" placeholder="ลูกค้ากรอกชื่อโซน" value="'+escapeHtml(zoneName)+'"><button class="save-zone-label" type="button" data-zone="'+zone+'">บันทึกชื่อโซน</button><br><small>ชื่อโซน: '+escapeHtml(zoneName||'ยังไม่ได้ตั้งชื่อ')+'<br>คำสั่งหน้าเว็บ: '+command+'<br>สถานะรีเลย์: '+label+'</small><br>' +
                 '<div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',true,this)">ON</button>' +
                 '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
             }).join('')}
@@ -2047,24 +2101,39 @@ function render(list){
             ].filter(([,value]) => value !== null && value !== undefined && value !== '')
              .map(([label,value]) => `<div class="item"><span>${label}</span><br><b>${escapeHtml(value)}</b></div>`).join('')}
           </div>
-          <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · Firmware: <b>${escapeHtml(d.firmware_version || d.telemetry_payload?.firmware_version || '-')}</b> · การเชื่อมต่อ: <b>${escapeHtml(d.connection_type || '-')}</b></div>
+          <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · การเชื่อมต่อ: <b>${escapeHtml(d.connection_type || '-')}</b></div>
           <div class="row">🕒 รับข้อมูลล่าสุด: <b>${escapeHtml(d.telemetry_received_at || '-')}</b></div>
           <b>🔌 สถานะโซนและรีเลย์</b>
           <div class="grid">
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i;
-              const defaultNames=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
-              const reportedName=d.telemetry_payload?.['z_name_'+i];
-              const name=reportedName && !String(reportedName).includes('เธ') ? reportedName : defaultNames[i];
-              const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'UNKNOWN';
-              const gpio=d.relay_gpio_levels?.[zone] || 'UNKNOWN';
-              return `<div class="item"><b>${escapeHtml(name)}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
+              const name=zoneLabelsByCustomer[d.customer_id]?.[zone]||'';
+              const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'รอข้อมูล';
+              return `<div class="item"><b>${zone.toUpperCase()} — ${escapeHtml(name||'ยังไม่ได้ตั้งชื่อ')}</b><br>สถานะรีเลย์: ${state}</div>`;
             }).join('')}
           </div>
         </div>
       </div>
     </div>
   `).join('');
+}
+async function saveZoneLabel(button){
+  const item=button.closest('.item'), input=item&&item.querySelector('.zone-label-input');
+  const card=button.closest('.card'), customerId=card&&card.dataset.customerId;
+  const zone=button.dataset.zone||(input&&input.dataset.zone), label=input&&input.value.trim();
+  if(!customerId||!zone||!label){alert('กรุณากรอกชื่อโซนก่อนบันทึก');return;}
+  button.disabled=true;
+  try{
+    const res=await fetch('/api/zone-labels',{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify({customer_id:customerId,zone:zone,label:label})});
+    const result=await res.json().catch(()=>({}));
+    if(!res.ok||!result.ok) throw new Error(result.error||('HTTP '+res.status));
+    if(!zoneLabelsByCustomer[customerId]) zoneLabelsByCustomer[customerId]={};
+    zoneLabelsByCustomer[customerId][zone]=label;
+    applyFilterAndRender();
+  }catch(error){alert('บันทึกชื่อโซนไม่สำเร็จ: '+(error.message||error));}
+  finally{button.disabled=false;}
 }
 async function setRelay(deviceId, zone, state, button) {
   const card = button ? button.closest('.item') : null;
@@ -2085,7 +2154,7 @@ async function setRelay(deviceId, zone, state, button) {
       alert('ส่งคำสั่งไม่สำเร็จ: ' + message);
       return;
     }
-    if (status) status.textContent = 'รับคำสั่งแล้ว · รอ Firmware/GPIO ยืนยันจากอุปกรณ์';
+    if (status) status.textContent = 'รับคำสั่งแล้ว · รออุปกรณ์ยืนยันสถานะ';
     await load();
   } catch (error) {
     if (status) status.textContent = 'เชื่อมต่อไม่สำเร็จ: ' + (error.message || error);
@@ -2102,6 +2171,10 @@ window.addEventListener('unhandledrejection', function(event) {
 });
 const searchInput = document.getElementById('q');
 if (searchInput) searchInput.addEventListener('input', applyFilterAndRender);
+document.getElementById('list').addEventListener('click', event=>{
+  const button=event.target.closest('.save-zone-label');
+  if(button) saveZoneLabel(button);
+});
 load();
 setInterval(load, 10000);
 </script>
