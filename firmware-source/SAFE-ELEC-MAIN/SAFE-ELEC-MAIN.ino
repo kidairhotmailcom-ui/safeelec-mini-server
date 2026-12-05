@@ -33,10 +33,10 @@
 #include "BackupRomFlasher.h"
 #include "secrets.h"
 
-// Keep diagnostic Serial on native USB CDC. The inter-board links use only
-// the board-labelled TX/RX terminals; do not hard-code or assume GPIO numbers.
+// Keep diagnostic Serial on native USB CDC. Inter-board and ROM-flash UARTs
+// use the confirmed GPIO17/18 pair, never the board TX/RX aliases.
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || !ARDUINO_USB_CDC_ON_BOOT || !defined(ARDUINO_USB_MODE) || !ARDUINO_USB_MODE
-#error "SAFE-ELEC requires USBMode=hwcdc so diagnostic Serial does not take over the board TX/RX terminals."
+#error "SAFE-ELEC requires USBMode=hwcdc for diagnostic USB CDC Serial."
 #endif
 
 // ==============================================================
@@ -215,19 +215,20 @@ float HUMI_HIGH_LIMIT       = 75.0;
 #define ESTOP_ACTIVE_LEVEL  LOW
 
 // ---------- SAFE-ELEC V4.2: inter-board UART heartbeat ----------
-// Use the ESP32-S3 board-labelled TX/RX pins on both boards.
-// MASTER TX -> BACKUP RX; MASTER RX <- BACKUP TX; GND shared.
-#define INTERBOARD_UART_TX_PIN TX
-#define INTERBOARD_UART_RX_PIN RX
+// Confirmed inter-board wiring: MASTER TX GPIO17 -> BACKUP RX GPIO18;
+// BACKUP TX GPIO17 -> MASTER RX GPIO18; GND shared.
+#define INTERBOARD_UART_TX_PIN 17
+#define INTERBOARD_UART_RX_PIN 18
 #define INTERBOARD_UART_BAUD   115200
 
 // ---------- SAFE-ELEC V4.2: MASTER-to-BACKUP control wiring ----------
-// Physical wiring: MASTER TX -> BACKUP RX; MASTER RX <- BACKUP TX; GND -> GND.
+// ROM-flash UART1 uses the same confirmed physical GPIO17/18 pair as heartbeat
+// UART2, but only while flashing (heartbeat UART2 is stopped during that period).
+// MASTER TX GPIO17 -> BACKUP RX GPIO18; MASTER RX GPIO18 <- BACKUP TX GPIO17.
 // BOOT: MASTER GPIO0 -> BACKUP GPIO0 directly (NO PC817); use open-drain LOW/release.
 // RESET: MASTER reset-control SR3 Q6 -> PC817 -> BACKUP RST/EN.
-// Do not substitute GPIO17/18. GPIO0 direct control is only used after MASTER has booted.
-#define BACKUP_UART_TX_PIN   TX
-#define BACKUP_UART_RX_PIN   RX
+#define BACKUP_UART_TX_PIN   17
+#define BACKUP_UART_RX_PIN   18
 #define BACKUP_BOOT_CTRL_PIN 0
 #define BACKUP_EN_CTRL_SR3   SR3_Q6
 #define BACKUP_UART_BAUD     115200
@@ -967,7 +968,7 @@ void initBackupSystem() {
 
   if (IS_MAIN_DEVICE) Serial.println("[SYSTEM] เปิดบทบาท MASTER");
   else Serial.println("[SYSTEM] เปิดบทบาท BACKUP — รอ PING จาก MASTER");
-  Serial.printf("[LINK] UART2 ready: board TX/RX labels, baud=%lu\n", (unsigned long)INTERBOARD_UART_BAUD);
+  Serial.printf("[LINK] UART2 ready: TX=GPIO%d RX=GPIO%d baud=%lu\n", INTERBOARD_UART_TX_PIN, INTERBOARD_UART_RX_PIN, (unsigned long)INTERBOARD_UART_BAUD);
 }
 
 void sendHeartbeat() {
