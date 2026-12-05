@@ -1559,7 +1559,7 @@ void wifiTick() {
       (lastReconnectAttempt == 0 || now - lastReconnectAttempt >= 15000UL)) {
     lastReconnectAttempt = now;
     const bool reconnectStarted = WiFi.reconnect();
-    Serial.printf("[WiFi] MASTER reconnect watchdog: status=DISCONNECTED start=%s\\n",
+    Serial.printf("[WiFi] MASTER reconnect watchdog: status=DISCONNECTED start=%s\n",
                   reconnectStarted ? "YES" : "NO");
   }
 }
