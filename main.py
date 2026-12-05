@@ -1927,6 +1927,18 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
       <div class="meta">{{ device.get('site_name', '-') }}{% if is_admin %} · ลูกค้า {{ device.get('customer_id', '-') }}{% endif %} · {{ device.get('province', '-') }}</div>
       <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b></div>
       <div class="row">รับข้อมูลล่าสุด: {{ device.get('last_updated', '-') or '-' }}</div>
+      {% set payload = device.get('telemetry_payload') or {} %}
+      {% set sensor_values = device.get('sensors') or {} %}
+      <div class="section sensor-data-section">
+        <b>📊 ข้อมูลเซ็นเซอร์จากอุปกรณ์</b>
+        <div class="grid">
+          <div class="item">กระแสไฟ: {{ payload.get('sens_current') or (sensor_values.get('sens_current') or {}).get('value') or 'รอข้อมูล' }}</div>
+          <div class="item">อุณหภูมิ: {{ payload.get('sens_temp') or (sensor_values.get('sens_temp') or {}).get('value') or device.get('current_temp') or 'รอข้อมูล' }}</div>
+          <div class="item">แรงดัน: {{ payload.get('sens_volt') or (sensor_values.get('sens_volt') or {}).get('value') or 'รอข้อมูล' }}</div>
+          <div class="item">กราวด์: {{ payload.get('sens_ground') or (sensor_values.get('sens_ground') or {}).get('value') or 'รอข้อมูล' }}</div>
+          <div class="item">ความชื้น: {{ payload.get('humidity') or (sensor_values.get('humidity') or {}).get('value') or device.get('humidity') or 'รอข้อมูล' }}</div>
+        </div>
+      </div>
       <div class="section customer-entry-section">กำลังโหลดแบบฟอร์มข้อมูล Z1–Z6...</div>
     </div>
     {% endfor %}
