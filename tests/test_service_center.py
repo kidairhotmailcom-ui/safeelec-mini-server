@@ -20,6 +20,12 @@ class ServiceCenterTests(unittest.TestCase):
   with patch.object(service_center,"_db",return_value=[{"id":"ticket"}]) as db:
    r=self.client.post("/api/service-center/tickets",json={"customer_id":"CUST-0002","subject":"เสีย","description":"ไม่ทำงาน"})
   self.assertEqual(r.status_code,201); self.assertEqual(db.call_args.args[3]["customer_id"],"CUST-0891")
+ def test_customer_cannot_attach_another_customers_device_to_ticket(self):
+  self.customer()
+  with patch.object(service_center,"_db",return_value=[]) as db:
+   r=self.client.post("/api/service-center/tickets",json={"device_id":"SAFE-OTHER","subject":"เสีย","description":"ไม่ทำงาน"})
+  self.assertEqual(r.status_code,403)
+  self.assertEqual(db.call_args.args[2]["customer_id"],"eq.CUST-0891")
  def test_customer_ticket_list_is_tenant_scoped_and_hides_internal_notes(self):
   self.customer()
   with patch.object(service_center,"_db",return_value=[]) as db:r=self.client.get("/api/service-center/tickets")
