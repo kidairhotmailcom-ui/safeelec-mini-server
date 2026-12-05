@@ -1953,7 +1953,7 @@ function render(list){
             ].filter(([,value]) => value !== null && value !== undefined && value !== '')
              .map(([label,value]) => `<div class="item"><span>${label}</span><br><b>${escapeHtml(value)}</b></div>`).join('')}
           </div>
-          <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · Firmware: <b>${escapeHtml(d.firmware_version || d.telemetry_payload?.firmware_version || '-')}</b> · การเชื่อมต่อ: <b>${d.connection_type || '-'}</b></div>
+          <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · Firmware: <b>${escapeHtml(d.firmware_version || d.telemetry_payload?.firmware_version || '-')}</b> · การเชื่อมต่อ: <b>${escapeHtml(d.connection_type || '-')}</b></div>
           <div class="row">🕒 รับข้อมูลล่าสุด: <b>${escapeHtml(d.telemetry_received_at || '-')}</b></div>
           <b>🔌 สถานะโซนและรีเลย์</b>
           <div class="grid">
