@@ -27,9 +27,15 @@ CLI="$CLI_DIR/arduino-cli"
 "$CLI" lib install DallasTemperature
 "$CLI" lib install "ArduinoJson@6.21.5"
 
+CREATED_MAIN_SECRETS=0
+CREATED_BACKUP_SECRETS=0
 cleanup() {
-  rm -f "$ROOT/firmware-source/SAFE-ELEC-MAIN/secrets.h"
-  rm -f "$ROOT/firmware-source/SAFE-ELEC-BACKUP/secrets.h"
+  if [ "$CREATED_MAIN_SECRETS" -eq 1 ]; then
+    rm -f "$ROOT/firmware-source/SAFE-ELEC-MAIN/secrets.h"
+  fi
+  if [ "$CREATED_BACKUP_SECRETS" -eq 1 ]; then
+    rm -f "$ROOT/firmware-source/SAFE-ELEC-BACKUP/secrets.h"
+  fi
 }
 trap cleanup EXIT
 
@@ -46,6 +52,11 @@ build_sketch() {
     exit 1
   fi
   cp "$sketch/secrets.example.h" "$secrets"
+  if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
+    CREATED_MAIN_SECRETS=1
+  else
+    CREATED_BACKUP_SECRETS=1
+  fi
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
   "$CLI" compile \
