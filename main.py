@@ -1947,7 +1947,14 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
         observed = telemetry.get(f"z_state_{zone_number}")
         if type(observed) is int and observed in (0, 1):
             observed = bool(observed)
-        if type(observed) is not bool or observed is not desired:
+        gpio_level = telemetry.get(f"z_gpio_level_{zone_number}")
+        expected_gpio_level = "HIGH" if desired else "LOW"
+        if (
+            type(observed) is not bool
+            or observed is not desired
+            or not isinstance(gpio_level, str)
+            or gpio_level.strip().upper() != expected_gpio_level
+        ):
             continue
         requests.patch(
             f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
