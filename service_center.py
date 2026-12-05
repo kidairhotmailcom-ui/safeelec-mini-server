@@ -106,7 +106,16 @@ def tickets():
     if not subject or not desc: return _err("SUBJECT_AND_DESCRIPTION_REQUIRED",400)
     if kind not in {"general","device_failure","power","sensor","relay","other"}: return _err("INVALID_ISSUE_TYPE",400)
     if priority not in {"low","normal","high","urgent"}: return _err("INVALID_PRIORITY",400)
-    payload={"customer_id":cid,"device_id":_text(d.get("device_id"),100) or None,
+    device_id=_text(d.get("device_id"),100) or None
+    if device_id and not role:
+        try:
+            owned=_db("GET","safe_elec_devices",{"device_id":"eq."+device_id,
+                "customer_id":"eq."+cid,"select":"device_id","limit":"1"})
+            if not owned: return _err("DEVICE_OUTSIDE_CUSTOMER_SCOPE",403)
+        except Exception as e:
+            print("[SAFE-ELEC] ticket device scope check:",type(e).__name__)
+            return _err("DEVICE_SCOPE_CHECK_FAILED",503)
+    payload={"customer_id":cid,"device_id":device_id,
         "subject":subject,"description":desc,"issue_type":kind,"priority":priority,
         "status":"new","assigned_department":"technician" if role=="technician" else "customer_service",
         "created_by":_text(session.get("username"),80)}
