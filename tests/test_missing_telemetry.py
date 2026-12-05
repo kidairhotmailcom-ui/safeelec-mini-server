@@ -200,6 +200,7 @@ class MissingTelemetryTests(unittest.TestCase):
         other = copy.deepcopy(main.TEMPLATE)
         other.update({"device_id": "SAFE-OTHER", "customer_id": "CUST-0002"})
         main.devices.extend([own, other])
+        main.relay_state["SAFE-OTHER"] = {f"z{i}": False for i in range(1, 7)}
         client = main.app.test_client()
         with client.session_transaction() as session:
             session["username"] = "cust0891"
@@ -216,6 +217,7 @@ class MissingTelemetryTests(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(denied.get_json()["error"], "DEVICE_OUTSIDE_CUSTOMER_SCOPE")
         main.devices[:] = self.original_devices
+        main.relay_state.pop("SAFE-OTHER", None)
 
     def test_dashboard_api_separates_customer_scope_and_reports_desired_relay_state(self):
         own = copy.deepcopy(main.TEMPLATE)
