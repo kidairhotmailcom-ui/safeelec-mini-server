@@ -186,9 +186,10 @@ class MissingTelemetryTests(unittest.TestCase):
                 response = client.get("/dashboard")
             self.assertEqual(response.status_code, 200)
             self.assertIn("Z1".encode("utf-8"), response.data)
-            self.assertIn("ไฟหน้าร้านใต้กันสาด".encode("utf-8"), response.data)
+            self.assertIn("zone-label-input".encode("utf-8"), response.data)
+            self.assertNotIn("ไฟหน้าร้านใต้กันสาด".encode("utf-8"), response.data)
             self.assertIn("L1 2.7 A".encode("utf-8"), response.data)
-            self.assertIn("GPIO11".encode("utf-8"), response.data)
+            self.assertNotIn("GPIO11".encode("utf-8"), response.data)
             self.assertNotIn("ตัวหลักเสีย สำรองทำงานแทนทันที".encode("utf-8"), response.data)
         finally:
             main.devices[:] = self.original_devices
