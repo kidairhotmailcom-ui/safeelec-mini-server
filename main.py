@@ -1334,6 +1334,15 @@ def receive():
     persisted = persist_safe_elec_telemetry(dev_id, normalized, now)
     if persisted is False:
         return jsonify({"ok": False, "error": "SAFE_ELEC_PERSISTENCE_FAILED"}), 503
+    if persisted is True:
+        try:
+            _acknowledge_safe_elec_relay_commands(
+                dev_id, normalized, now.astimezone()
+            )
+        except Exception as exc:
+            # Telemetry remains accepted; the command stays pending until a later
+            # board report can be checked again. Never infer acknowledgement.
+            print(f"[SAFE_ELEC] relay command acknowledgement deferred: {type(exc).__name__}")
     return jsonify({
         "ok": True,
         "device_id": dev_id,
@@ -1840,6 +1849,103 @@ relay_state = {
     "SAFE-001": {"z1": False, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False},
     "SAFE-001-BAK": {"z1": False, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False},
 }
+
+
+def _load_safe_elec_relay_command_state(device_id):
+    """Load durable desired relay states; fall back to process memory only without DB."""
+    if not _db_enabled():
+        return copy.deepcopy(relay_state.get(device_id))
+    response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
+        headers=_db_headers(),
+        params={
+            "device_id": f"eq.{device_id}",
+            "command_type": "eq.relay_zone",
+            "select": "command_payload,created_at",
+            "order": "created_at.desc",
+            "limit": "100",
+        },
+        timeout=5,
+    )
+    response.raise_for_status()
+    state = {f"z{i}": False for i in range(1, 7)}
+    resolved = set()
+    for row in response.json():
+        payload = row.get("command_payload")
+        if not isinstance(payload, dict):
+            continue
+        zone = payload.get("zone")
+        desired = payload.get("state")
+        if zone in state and zone not in resolved and type(desired) is bool:
+            state[zone] = desired
+            resolved.add(zone)
+    return state
+
+
+def _persist_safe_elec_relay_command(device_id, zone, desired_state, requested_by):
+    """Persist one owner-approved desired state without claiming hardware acknowledgement."""
+    if not _db_enabled():
+        return None
+    if not _safe_elec_device_record(device_id):
+        raise RuntimeError("SAFE_ELEC_DEVICE_NOT_REGISTERED")
+    response = requests.post(
+        f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
+        headers={**_db_headers(), "Prefer": "return=representation"},
+        json={
+            "device_id": device_id,
+            "command_type": "relay_zone",
+            "command_payload": {"zone": zone, "state": desired_state},
+            "status": "pending",
+            "requested_by": requested_by,
+        },
+        timeout=5,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return rows[0].get("id") if rows else None
+
+
+def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
+    """Acknowledge pending commands only when fresh board telemetry confirms that zone."""
+    if not _db_enabled():
+        return
+    response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
+        headers=_db_headers(),
+        params={
+            "device_id": f"eq.{device_id}",
+            "command_type": "eq.relay_zone",
+            "status": "eq.pending",
+            "select": "id,command_payload",
+            "order": "created_at.desc",
+            "limit": "100",
+        },
+        timeout=5,
+    )
+    response.raise_for_status()
+    for row in response.json():
+        command = row.get("command_payload")
+        if not isinstance(command, dict):
+            continue
+        zone = command.get("zone")
+        desired = command.get("state")
+        if zone not in {f"z{i}" for i in range(1, 7)} or type(desired) is not bool:
+            continue
+        zone_number = zone[1:]
+        observed = telemetry.get(f"z_state_{zone_number}")
+        if type(observed) is int and observed in (0, 1):
+            observed = bool(observed)
+        if type(observed) is not bool or observed is not desired:
+            continue
+        requests.patch(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
+            headers={**_db_headers(), "Prefer": "return=minimal"},
+            params={"id": f"eq.{row['id']}", "status": "eq.pending"},
+            json={"status": "acknowledged", "completed_at": completed_at.astimezone().isoformat()},
+            timeout=5,
+        ).raise_for_status()
+
+
 @app.route("/api/command/set", methods=["POST"])
 def set_command():
     if "username" not in session:
@@ -1858,10 +1964,21 @@ def set_command():
         return jsonify({"ok": False, "error": "INVALID_ZONE"}), 400
     if type(state) is not bool:
         return jsonify({"ok": False, "error": "STATE_MUST_BE_BOOLEAN"}), 400
+    command_id = None
+    if _db_enabled():
+        try:
+            command_id = _persist_safe_elec_relay_command(
+                dev_id, zone, state, str(session.get("username") or "owner")
+            )
+        except Exception as exc:
+            print(f"[SAFE_ELEC] relay command persistence failed: {type(exc).__name__}")
+            return jsonify({"ok": False, "error": "RELAY_COMMAND_PERSISTENCE_FAILED"}), 503
     relay_state[dev_id][zone] = state
     return jsonify({
         "ok": True, "device_id": dev_id, "zone": zone,
-        "desired_state": state, "hardware_acknowledged": False
+        "desired_state": state, "command_id": command_id,
+        "persistence": "database" if _db_enabled() else "process_memory",
+        "hardware_acknowledged": False
     }), 202
 
 # --- API ส่งคำสั่งให้ ESP ---
@@ -1872,7 +1989,11 @@ def get_command():
     known_device = any(d["device_id"] == dev_id for d in devices)
     if not known_device:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
-    s = relay_state.get(dev_id)
+    try:
+        s = _load_safe_elec_relay_command_state(dev_id)
+    except Exception as exc:
+        print(f"[SAFE_ELEC] relay command read failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "RELAY_COMMAND_READ_FAILED"}), 503
     if s is None:
         return jsonify({"ok": False, "error": "COMMAND_STATE_NOT_FOUND"}), 404
     hash_str = json.dumps(s, sort_keys=True)
@@ -1894,13 +2015,16 @@ def get_device_command():
     import hashlib
 
     dev_id = request.args.get("device_id", "")
-    s = relay_state.get(dev_id)
+    if not any(device.get("device_id") == dev_id for device in devices):
+        return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    try:
+        s = _load_safe_elec_relay_command_state(dev_id)
+    except Exception as exc:
+        print(f"[SAFE_ELEC] relay command read failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "RELAY_COMMAND_READ_FAILED"}), 503
 
     if s is None:
-        return jsonify({
-            "ok": False,
-            "error": "DEVICE_NOT_FOUND"
-        }), 404
+        return jsonify({"ok": False, "error": "COMMAND_STATE_NOT_FOUND"}), 404
 
     hash_str = json.dumps(s, sort_keys=True)
     cmd_hash = hashlib.md5(hash_str.encode()).hexdigest()[:8]
