@@ -156,6 +156,42 @@ class MissingTelemetryTests(unittest.TestCase):
         self.assertIsNone(device["v_l1_l2"])
         self.assertIsNone(device["gnd_resistance_ohm"])
 
+    def test_dashboard_server_renders_only_devices_in_the_logged_in_customer_scope(self):
+        visible = copy.deepcopy(main.TEMPLATE)
+        visible.update({
+            "device_id": "SAFE-001",
+            "customer_id": "CUST-0891",
+            "site_name": "แผงหลัก อาคารหลัก",
+            "province": "ขอนแก่น",
+            "is_online": True,
+            "firmware_version": "V4.2-R1-MAIN",
+            "last_updated": "2026-12-05 10:00:00",
+        })
+        hidden = copy.deepcopy(main.TEMPLATE)
+        hidden.update({
+            "device_id": "OTHER-CUSTOMER-DEVICE",
+            "customer_id": "CUST-0002",
+            "site_name": "อุปกรณ์อีกลูกค้า",
+        })
+        main.devices.extend([visible, hidden])
+        try:
+            with patch.object(main, "sync_safe_elec_device_registry"):
+                client = main.app.test_client()
+                with client.session_transaction() as session:
+                    session["username"] = "cust0891"
+                    session["cust_id"] = "CUST-0891"
+                response = client.get("/dashboard")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"SAFE-001", response.data)
+            self.assertIn("แผงหลัก อาคารหลัก".encode("utf-8"), response.data)
+            self.assertNotIn(b"OTHER-CUSTOMER-DEVICE", response.data)
+        finally:
+            main.devices[:] = [
+                device for device in main.devices
+                if device.get("device_id") not in {"SAFE-001", "OTHER-CUSTOMER-DEVICE"}
+            ]
+            main.devices[:] = self.original_devices
+
 
 if __name__ == "__main__":
     unittest.main()
