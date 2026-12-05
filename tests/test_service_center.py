@@ -12,7 +12,7 @@ class ServiceCenterTests(unittest.TestCase):
  def customer(self):
   with self.client.session_transaction() as s:s.update(username="cust0891",cust_id="CUST-0891",name="Customer")
  def technician(self):
-  with self.client.session_transaction() as s:s.update(username="tech01",cust_id="ALL",service_staff_role="technician",name="Tech")
+  with self.client.session_transaction() as s:s.update(username="tech01",cust_id="ALL",service_staff_role="technician",name="Tech",cust_id="STAFF")
  def admin(self):
   with self.client.session_transaction() as s:s.update(username="admin",cust_id="ALL",name="Admin")
  def test_customer_ticket_uses_session_tenant_not_payload(self):
@@ -38,6 +38,8 @@ class ServiceCenterTests(unittest.TestCase):
   with patch.object(service_center,"_db",return_value=[{"id":"part"}]) as db:
    r=self.client.post("/api/service-center/parts",json={"item_name":"Power supply","quantity":2,"estimated_unit_cost":150,"reason":"เสีย"})
   self.assertEqual(r.status_code,201); self.assertEqual(db.call_args.args[3]["quantity"],2)
+ def test_technician_role_is_not_promoted_to_admin(self):
+  self.technician(); self.assertEqual(service_center._role(),"technician")
  def test_customer_cannot_record_parts(self):
   self.customer(); r=self.client.post("/api/service-center/parts",json={"item_name":"Relay","reason":"เสีย"})
   self.assertEqual(r.status_code,403)
