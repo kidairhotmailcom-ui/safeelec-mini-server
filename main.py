@@ -278,7 +278,7 @@ def _apply_dashboard_telemetry(device, row):
         device["telemetry_age_seconds"] = round(age, 1)
         device["telemetry_stale"] = age >= CONFIG["STANDARD"]["OFFLINE_SEC"]
         device["telemetry_status"] = "stale" if device["telemetry_stale"] else "live"
-        # Keep the dashboard's legacy local-naive datetime contract used by update_online().
+        # Store timezone-aware Bangkok timestamps so freshness checks compare one shared clock.
         local_seen = received_dt.astimezone(BANGKOK_TZ)
         device["last_seen"] = local_seen
         device["last_updated"] = local_seen.strftime("%H:%M:%S")
@@ -1110,7 +1110,7 @@ def _iot_activity_is_live(timestamp, now=None, freshness_seconds=45):
     try:
         observed = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
         if observed.tzinfo is None:
-            observed = observed.astimezone(BANGKOK_TZ)
+            observed = observed.replace(tzinfo=BANGKOK_TZ)
         current = now or _now_bangkok()
         if current.tzinfo is None:
             current = current.astimezone(BANGKOK_TZ)
