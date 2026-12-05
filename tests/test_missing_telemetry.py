@@ -229,7 +229,7 @@ class MissingTelemetryTests(unittest.TestCase):
         with client.session_transaction() as session:
             session["username"] = "cust0891"
             session["cust_id"] = "CUST-0891"
-        with patch.object(main, "sync_safe_elec_device_registry"), \\
+        with patch.object(main, "sync_safe_elec_device_registry"), \
              patch.object(main, "_load_safe_elec_relay_command_state", return_value={
                  "z1": True, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False
              }):
