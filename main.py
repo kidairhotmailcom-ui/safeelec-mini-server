@@ -2139,7 +2139,7 @@ async function loadCustomerEntries(deviceId, force=false){
     });
   }catch(error){
     loadedCustomerDevices.delete(deviceId);
-    const form=document.querySelector('.customer-zone-form[data-device-id="'+CSS.escape(deviceId)+'"]');
+    const form=Array.from(document.querySelectorAll('.customer-zone-form')).find(item=>item.dataset.deviceId===deviceId);
     const message=form?.querySelector('.customer-entry-message');
     if(message)message.textContent='โหลดข้อมูลไม่สำเร็จ: '+(error.message||error);
   }
