@@ -224,7 +224,7 @@ class MissingTelemetryTests(unittest.TestCase):
         own.update({"device_id": "SAFE-001", "customer_id": "CUST-0891"})
         other = copy.deepcopy(main.TEMPLATE)
         other.update({"device_id": "SAFE-OTHER", "customer_id": "CUST-0002"})
-        main.devices.extend([own, other])
+        main.devices[:] = [own, other]
         client = main.app.test_client()
         with client.session_transaction() as session:
             session["username"] = "cust0891"
