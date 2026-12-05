@@ -63,8 +63,9 @@ static bool jarvisParseIsoUtc(const String& value, time_t& result) {
   return true;
 }
 
-static bool jarvisVerifyFirmwareManifest(
+static bool jarvisVerifyFirmwareManifestForDevice(
     JsonObjectConst manifest,
+    const String& expectedDeviceId,
     String& updateId,
     String& firmwareUrl,
     String& nonce,
@@ -90,7 +91,7 @@ static bool jarvisVerifyFirmwareManifest(
   firmwareUrl = "";
   firmwareSize = manifest["firmware_size_bytes"] | 0;
 
-  if (deviceId != String(DEVICE_ID) || !jarvisSafeCanonicalField(customerId, 64) ||
+  if (deviceId != expectedDeviceId || !jarvisSafeCanonicalField(customerId, 64) ||
       !jarvisSafeCanonicalField(updateId, 64) || !jarvisSafeCanonicalField(nonce, 96) ||
       !jarvisSafeCanonicalField(version, 64) || !jarvisIsHexSha256(expectedSha256) ||
       firmwareSize == 0 || firmwareSize > JARVIS_MAX_FIRMWARE_BYTES ||
@@ -149,6 +150,18 @@ static bool jarvisVerifyFirmwareManifest(
   }
   mbedtls_pk_free(&publicKey);
   return valid;
+}
+
+static bool jarvisVerifyFirmwareManifest(
+    JsonObjectConst manifest,
+    String& updateId,
+    String& firmwareUrl,
+    String& nonce,
+    uint32_t& firmwareSize,
+    String& expectedSha256
+) {
+  return jarvisVerifyFirmwareManifestForDevice(manifest, String(DEVICE_ID),
+      updateId, firmwareUrl, nonce, firmwareSize, expectedSha256);
 }
 
 static bool jarvisFirmwarePost(const char* path, const String& payload, int& httpCode) {
@@ -292,6 +305,8 @@ static bool jarvisFirmwareDownloadAndInstall(
 }
 
 static void jarvisFirmwareOtaTick() {
+  // BACKUP firmware is delivered only by MASTER through ROM UART.
+  if (!IS_MAIN_DEVICE) return;
   static uint32_t lastPoll = 0;
   if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32 || WiFi.status() != WL_CONNECTED) return;
   if (millis() - lastPoll < 60000) return;
