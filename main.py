@@ -1,6 +1,12 @@
 from flask import Flask, request, jsonify, render_template_string, session, redirect, url_for, send_file, Response
 from flask_cors import CORS
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+BANGKOK_TZ = ZoneInfo('Asia/Bangkok')
+
+def _now_bangkok():
+    return datetime.now(timezone.utc).astimezone(BANGKOK_TZ)
 import requests
 import smtplib
 from email.mime.text import MIMEText
@@ -105,7 +111,7 @@ def sync_safe_elec_device_registry(timeout=8):
             if bool(row.get("is_online")) != online_now:
                 try:
                     requests.patch(f"{SUPABASE_URL}/rest/v1/safe_elec_devices",headers={**_db_headers(),"Prefer":"return=minimal"},
-                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":datetime.now().astimezone().isoformat()},timeout=min(timeout, 5)).raise_for_status()
+                      params={"device_id":f"eq.{key}"},json={"is_online":online_now,"updated_at":_now_bangkok().isoformat()},timeout=min(timeout, 5)).raise_for_status()
                 except Exception as exc:
                     print(f"[SAFE_ELEC] online-state persistence failed: {type(exc).__name__}")
         _safe_elec_registry_last_sync=time.time()
@@ -117,7 +123,7 @@ def persist_safe_elec_telemetry(device_key,payload,observed_at):
     project_id=_safe_elec_project_id()
     if not project_id or not _safe_elec_device_record(device_key):
         print(f"[SAFE_ELEC] telemetry rejected: device credential not registered ({device_key})"); return False
-    timestamp=observed_at.astimezone().isoformat()
+    timestamp=observed_at.astimezone(BANGKOK_TZ).isoformat()
     try:
         res=requests.post(f"{SUPABASE_URL}/rest/v1/safe_elec_telemetry",headers={**_db_headers(),"Prefer":"return=minimal"},
           json={"project_id":project_id,"device_id":device_key,"observed_at":timestamp,"payload":payload,
@@ -267,13 +273,13 @@ def _apply_dashboard_telemetry(device, row):
     try:
         received_dt = datetime.fromisoformat(str(received_at).replace("Z", "+00:00"))
         if received_dt.tzinfo is None:
-            received_dt = received_dt.astimezone()
-        age = max(0.0, (datetime.now().astimezone() - received_dt.astimezone()).total_seconds())
+            received_dt = received_dt.replace(tzinfo=BANGKOK_TZ)
+        age = max(0.0, (_now_bangkok() - received_dt.astimezone(BANGKOK_TZ)).total_seconds())
         device["telemetry_age_seconds"] = round(age, 1)
         device["telemetry_stale"] = age >= CONFIG["STANDARD"]["OFFLINE_SEC"]
         device["telemetry_status"] = "stale" if device["telemetry_stale"] else "live"
-        # Keep the dashboard's legacy local-naive datetime contract used by update_online().
-        local_seen = received_dt.astimezone().replace(tzinfo=None)
+        # Store timezone-aware Bangkok timestamps so freshness checks compare one shared clock.
+        local_seen = received_dt.astimezone(BANGKOK_TZ)
         device["last_seen"] = local_seen
         device["last_updated"] = local_seen.strftime("%H:%M:%S")
         device["is_online"] = not device["telemetry_stale"]
@@ -574,7 +580,7 @@ def should_send_alert(dev):
     if not dev["last_alert_sent"]:
         return True
     delay = CONFIG["ALERT"]["SEND_REPEAT_DELAY_MIN"] * 60
-    elapsed = (datetime.now() - dev["last_alert_sent"]).total_seconds()
+    elapsed = (_now_bangkok() - dev["last_alert_sent"]).total_seconds()
     return elapsed > delay
 
 def build_alert_message(dev):
@@ -618,7 +624,7 @@ def trigger_alert(dev):
     }.get(dev["alert_level"], "แจ้งเตือน")
     email_ok = send_email_alert(f"{dev['device_id']} — {status_text}", msg)
     if line_ok or email_ok:
-        dev["last_alert_sent"] = datetime.now()
+        dev["last_alert_sent"] = _now_bangkok()
         print(f"✅ ส่งแจ้งเตือนสำเร็จ: {dev['device_id']}")
 
 def generate_excel_report():
@@ -656,7 +662,7 @@ def generate_excel_report():
         if d.get("backup_active"):
             role_label += " (ทำงานแทน)"
         
-        ws1.write(row, 0, datetime.now().strftime("%d/%m/%Y"), fmt_center)
+        ws1.write(row, 0, _now_bangkok().strftime("%d/%m/%Y"), fmt_center)
         ws1.write(row, 1, d.get("last_updated", "-"), fmt_center)
         ws1.write(row, 2, d["device_id"], fmt_left)
         ws1.write(row, 3, d["site_name"], fmt_left)
@@ -729,7 +735,7 @@ def generate_excel_report():
     output.seek(0)
     return {
         "data": output.read(),
-        "name": f"SAFE-ELEC-Report-{datetime.now().strftime('%Y%m%d-%H%M%S')}.xlsx"
+        "name": f"SAFE-ELEC-Report-{_now_bangkok().strftime('%Y%m%d-%H%M%S')}.xlsx"
     }
 
 def check_ground(dev):
@@ -1027,7 +1033,7 @@ def check_login():
 
 @app.before_request
 def update_online():
-    now = datetime.now()
+    now = _now_bangkok()
     sync_safe_elec_device_registry()
     for d in devices:
         if d["last_seen"]:
@@ -1066,7 +1072,7 @@ def jarvis_integration_health():
             "is_online": bool(dev.get("is_online")),
             "status": dev.get("status_summary"),
             "alert_level": dev.get("alert_level"),
-            "last_seen": dev["last_seen"].astimezone().isoformat() if dev.get("last_seen") else None,
+            "last_seen": dev["last_seen"].astimezone(BANGKOK_TZ).isoformat() if dev.get("last_seen") else None,
             "last_updated": dev.get("last_updated"),
             "backup_active": bool(dev.get("backup_active")),
             "partner_online": dev.get("partner_online"),
@@ -1089,7 +1095,7 @@ def jarvis_integration_health():
         "service": "SAFE-ELEC",
         "integration": "JARVIS CONNECTOR V1",
         "read_only": True,
-        "server_time": datetime.now().astimezone().isoformat(),
+        "server_time": _now_bangkok().isoformat(),
         "safe_elec_db_configured": _db_enabled(),
         "safe_elec_project_connected": bool(project_id),
         "registered_devices_loaded": len(devices),
@@ -1104,10 +1110,10 @@ def _iot_activity_is_live(timestamp, now=None, freshness_seconds=45):
     try:
         observed = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
         if observed.tzinfo is None:
-            observed = observed.astimezone()
-        current = now or datetime.now().astimezone()
+            observed = observed.replace(tzinfo=BANGKOK_TZ)
+        current = now or _now_bangkok()
         if current.tzinfo is None:
-            current = current.astimezone()
+            current = current.astimezone(BANGKOK_TZ)
         age_seconds = (current - observed).total_seconds()
         return 0 <= age_seconds <= freshness_seconds
     except (TypeError, ValueError):
@@ -1314,7 +1320,7 @@ def jarvis_auto_iot_health():
         "read_only": True,
         "shared_mini_server": True,
         "shared_mini_server_connected": _db_enabled(),
-        "server_time": datetime.now().astimezone().isoformat(),
+        "server_time": _now_bangkok().isoformat(),
         "iot_core_configured": snapshot.get("configured", False),
         "iot_project_connected": snapshot.get("connected", False),
         "iot_project_key": snapshot.get("project_key"),
@@ -1383,7 +1389,7 @@ def get_data():
 @device_api_required
 def receive():
     data = request.get_json(force=True) or {}
-    now = datetime.now()
+    now = _now_bangkok()
     normalized = {}
     for key, value in data.items():
         key_low = key.lower().strip()
@@ -1431,7 +1437,7 @@ def receive():
     if persisted is True:
         try:
             _acknowledge_safe_elec_relay_commands(
-                dev_id, normalized, now.astimezone()
+                dev_id, normalized, now.astimezone(BANGKOK_TZ)
             )
         except Exception as exc:
             # Telemetry remains accepted; the command stays pending until a later
@@ -1765,7 +1771,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 .item{padding:8px 10px;border-radius:6px;background:#1e2b4d;font-size:13px}
 .hidden{display:none !important}
 .no-result{text-align:center;padding:40px 20px;color:#8ac}
-.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
+.relay-actions{display:flex;gap:8px;margin-top:8px}.relay-btn{flex:1;min-height:40px;border:0;border-radius:8px;font-weight:800;font-size:14px;cursor:pointer;color:#fff}.relay-btn.on{background:#16a34a;box-shadow:inset 0 0 0 1px #4ade80}.relay-btn.off{background:#dc2626;box-shadow:inset 0 0 0 1px #f87171}.relay-btn:disabled{opacity:.55;cursor:wait}.relay-status{font-size:12px;margin-top:6px;color:#cbd5e1}.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
 </style>
 </head>
 <body>
@@ -1807,8 +1813,8 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
               <b>{{ zone|upper }} — {{ zone_name }}</b>
               <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
               <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ gpio or 'UNKNOWN' }}</div>
-              <button type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true)">ON</button>
-              <button type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false)">OFF</button>
+              <div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true,this)">ON</button>
+              <button class="relay-btn off" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false,this)">OFF</button></div>
             </div>
           {% endfor %}
         </div>
@@ -1984,9 +1990,9 @@ function render(list){
               const command=desired===true?'ON':desired===false?'OFF':'UNKNOWN';
               const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
               const zoneName=d.telemetry_payload?.['z_name_'+i] || names[i];
-              return '<div style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
-                '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',true)" style="margin:4px 2px;padding:6px;">ON</button>' +
-                '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',false)" style="margin:4px 2px;padding:6px;">OFF</button></div>';
+              return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+' — '+escapeHtml(zoneName)+'</b><br><small>คำสั่งหน้าเว็บ: '+command+'<br>Firmware: '+label+'<br>บอร์ดอ่าน GPIO'+([0,11,12,13,14,15,16][i])+': '+gpio+'</small><br>' +
+                '<div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',true,this)">ON</button>' +
+                '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
             }).join('')}
           </div>
           <b>📊 ตรวจสอบอุปกรณ์วัด</b>
@@ -2043,20 +2049,31 @@ function render(list){
     </div>
   `).join('');
 }
-async function setRelay(deviceId, zone, state) {
-  const res = await fetch('/api/command/set', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({device_id:deviceId, zone:zone, state:state})
-  });
-  const result = await res.json();
-  if (!res.ok || !result.ok) {
-    alert('ส่งคำสั่งไม่สำเร็จ: ' + (result.error || res.status));
-    return;
-  }
-  alert(zone.toUpperCase() + ' รับคำสั่ง ' + (state ? 'ON' : 'OFF') + ' แล้ว — รอข้อมูลยืนยันจากบอร์ด');
-  await load();
+async function setRelay(deviceId, zone, state, button) {
+  const card = button ? button.closest('.item') : null;
+  const buttons = card ? card.querySelectorAll('.relay-btn') : [];
+  buttons.forEach(b => b.disabled = true);
+  const status = card ? card.querySelector('.relay-status') : null;
+  if (status) status.textContent = 'กำลังส่งคำสั่ง ' + (state ? 'ON' : 'OFF') + '...';
+  try {
+    const res = await fetch('/api/command/set', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type':'application/json', 'Accept':'application/json'},
+      body: JSON.stringify({device_id:deviceId, zone:zone, state:state})
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.ok) {
+      const message = result.error || ('HTTP ' + res.status);
+      if (status) status.textContent = 'ส่งไม่สำเร็จ: ' + message;
+      alert('ส่งคำสั่งไม่สำเร็จ: ' + message);
+      return;
+    }
+    if (status) status.textContent = 'รับคำสั่งแล้ว · รอ Firmware/GPIO ยืนยันจากอุปกรณ์';
+    await load();
+  } catch (error) {
+    if (status) status.textContent = 'เชื่อมต่อไม่สำเร็จ: ' + (error.message || error);
+    alert('ส่งคำสั่งไม่สำเร็จ: ' + (error.message || error));
+  } finally { buttons.forEach(b => b.disabled = false); }
 }
 window.addEventListener('error', function(event) {
   const info = document.getElementById('result-info');
@@ -2179,7 +2196,7 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
             f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
             headers={**_db_headers(), "Prefer": "return=minimal"},
             params={"id": f"eq.{row['id']}", "status": "eq.pending"},
-            json={"status": "acknowledged", "completed_at": completed_at.astimezone().isoformat()},
+            json={"status": "acknowledged", "completed_at": completed_at.astimezone(BANGKOK_TZ).isoformat()},
             timeout=5,
         ).raise_for_status()
 
