@@ -120,5 +120,74 @@ class RelayControlTests(unittest.TestCase):
         self.assertTrue(all(value is None for value in device["relay_gpio_levels"].values()))
 
 
+
+    def test_database_enabled_command_is_persisted_without_claiming_hardware_ack(self):
+        self.login()
+        response_row = [{"id": "command-123"}]
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch.object(main, "_safe_elec_device_record", return_value={"device_id": "SAFE-001"}), \
+             patch("main.requests.post", return_value=type("Response", (), {
+                 "raise_for_status": lambda self: None,
+                 "json": lambda self: response_row,
+             })()) as post:
+            response = self.client.post(
+                "/api/command/set",
+                json={"device_id": "SAFE-001", "zone": "z2", "state": True},
+            )
+
+        self.assertEqual(response.status_code, 202)
+        body = response.get_json()
+        self.assertEqual(body["command_id"], "command-123")
+        self.assertEqual(body["persistence"], "database")
+        self.assertFalse(body["hardware_acknowledged"])
+        self.assertEqual(post.call_args.kwargs["json"]["command_payload"], {
+            "zone": "z2", "state": True
+        })
+        self.assertEqual(post.call_args.kwargs["json"]["status"], "pending")
+
+    def test_database_command_snapshot_uses_latest_desired_state_per_zone(self):
+        rows = [
+            {"command_payload": {"zone": "z3", "state": True}},
+            {"command_payload": {"zone": "z1", "state": True}},
+            {"command_payload": {"zone": "z3", "state": False}},
+        ]
+        response = type("Response", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: rows,
+        })()
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch("main.requests.get", return_value=response) as get:
+            state = main._load_safe_elec_relay_command_state("SAFE-001")
+
+        self.assertTrue(state["z1"])
+        self.assertTrue(state["z3"])
+        self.assertFalse(state["z2"])
+        self.assertEqual(get.call_args.kwargs["params"]["device_id"], "eq.SAFE-001")
+        self.assertEqual(get.call_args.kwargs["params"]["command_type"], "eq.relay_zone")
+
+    def test_relay_command_is_acknowledged_only_after_matching_board_telemetry(self):
+        pending = [
+            {"id": "match", "command_payload": {"zone": "z1", "state": True}},
+            {"id": "mismatch", "command_payload": {"zone": "z2", "state": True}},
+        ]
+        get_response = type("Response", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: pending,
+        })()
+        patch_response = type("Response", (), {
+            "raise_for_status": lambda self: None,
+        })()
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch("main.requests.get", return_value=get_response), \
+             patch("main.requests.patch", return_value=patch_response) as patch_request:
+            main._acknowledge_safe_elec_relay_commands(
+                "SAFE-001", {"z_state_1": True, "z_state_2": False},
+                main.datetime.now().astimezone(),
+            )
+
+        self.assertEqual(patch_request.call_count, 1)
+        self.assertEqual(patch_request.call_args.kwargs["params"]["id"], "eq.match")
+        self.assertEqual(patch_request.call_args.kwargs["json"]["status"], "acknowledged")
+
 if __name__ == "__main__":
     unittest.main()
