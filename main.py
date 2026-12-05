@@ -229,6 +229,7 @@ def _apply_dashboard_telemetry(device, row):
         device["status_summary"] = "offline"
         device["last_seen"] = None
         device["last_updated"] = "-"
+        device["telemetry_payload"] = {}
         _clear_dashboard_sensor_values(device, "ยังไม่มีข้อมูล")
         _clear_relay_telemetry(device)
         return
@@ -237,6 +238,8 @@ def _apply_dashboard_telemetry(device, row):
     payload = row.get("payload") or {}
     if not isinstance(payload, dict):
         payload = {}
+    # Retain the latest device telemetry for dashboard search and detail view.
+    device["telemetry_payload"] = copy.deepcopy(payload)
     _apply_relay_telemetry(device, payload)
     for key, value in payload.items():
         normalized_key = FIELD_MAP.get(str(key).lower().strip(), str(key).lower().strip())
@@ -417,7 +420,7 @@ DEVICE_LIST = [
 TEMPLATE = {
     "device_id": "", "site_name": "", "customer_id": "",
     "province": "", "site_type": "",
-    "last_updated": "-", "last_seen": None,
+    "last_updated": "-", "last_seen": None, "telemetry_payload": {},
     "ip_address": "", "firmware_version": "", "connection_type": "",
     "is_online": False, "status_summary": "offline",
     "last_alert_sent": None,
@@ -1754,7 +1757,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 <div class="search-box">
   <div class="search-input-wrap">
     <span class="search-icon">🔍</span>
-    <input id="q" placeholder="ค้นหา...">
+    <input id="q" placeholder="ค้นหารหัสอุปกรณ์ สถานที่ ลูกค้า IP เฟิร์มแวร์ เซ็นเซอร์ ค่าไฟ หรือชื่อโซน...">
   </div>
   <div id="result-info" class="result-info"></div>
 </div>
@@ -1835,16 +1838,43 @@ function getSensorIcon(s){
   if(s.ok===false) return '❌';
   return '⏳';
 }
+function escapeHtml(value){
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[char]);
+}
+function collectSearchValues(value, parts, depth=0){
+  if(value === null || value === undefined || depth > 8) return;
+  if(Array.isArray(value)){
+    value.forEach(item => collectSearchValues(item, parts, depth + 1));
+    return;
+  }
+  if(typeof value === 'object'){
+    Object.entries(value).forEach(([key, child]) => {
+      if(/token|password|secret|authorization|credential|private.?key/i.test(key)) return;
+      parts.push(key.replace(/[_-]+/g, ' '));
+      collectSearchValues(child, parts, depth + 1);
+    });
+    return;
+  }
+  if(['string','number','boolean'].includes(typeof value)) parts.push(String(value));
+}
 function matchDevice(d, kw){
   if(!d || typeof d !== 'object') return false;
   if(!kw) return true;
   const typeLabel = CONFIG_SITE_TYPES[d.site_type] || d.site_type || '';
-  const searchText = [
+  const searchParts = [
     d.device_id, d.site_name, d.customer_id, d.province, typeLabel,
     d.status_summary, d.is_online ? 'ออนไลน์' : 'ออฟไลน์',
-    d.current_temp+'', d.humidity+'', d.role||''
-  ].join(' ').toLowerCase();
-  return searchText.includes(kw);
+    d.role, d.ip_address, d.firmware_version, d.connection_type,
+    d.telemetry_status, d.last_updated
+  ].filter(value => value !== null && value !== undefined).map(String);
+  collectSearchValues(d.sensors, searchParts);
+  collectSearchValues(d.relay_state, searchParts);
+  collectSearchValues(d.relay_gpio_levels, searchParts);
+  collectSearchValues(d.telemetry_payload, searchParts);
+  collectSearchValues(d.fault_list, searchParts);
+  return searchParts.join(' ').toLocaleLowerCase().includes(kw);
 }
 function applyFilterAndRender(){
   const search = document.getElementById('q');
@@ -1886,9 +1916,8 @@ function render(list){
                 '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',true)" style="margin:4px 2px;padding:6px;">ON</button>' +
                 '<button onclick="setRelay(\''+d.device_id+'\',\''+zone+'\',false)" style="margin:4px 2px;padding:6px;">OFF</button></div>';
             }).join('')}
-  </div>
-</div>
-                <b>📊 ตรวจสอบอุปกรณ์วัด</b>
+          </div>
+          <b>📊 ตรวจสอบอุปกรณ์วัด</b>
           <div class="grid">
             ${Object.entries(d.sensors)
               .filter(([k]) => k.startsWith('sens_'))
@@ -1897,6 +1926,44 @@ function render(list){
                   ${getSensorIcon(s)} ${s.name}<br><b>${s.value}${s.unit ? " " + s.unit : ""}</b>
                 </div>`
               ).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="${currentView!=='full'?'hidden':''}">
+        <div class="section">
+          <b>📈 ข้อมูลวัดและสถานะล่าสุด</b>
+          <div class="grid">
+            ${[
+              ['อุณหภูมิ', d.sensors?.sens_temp?.value ?? d.current_temp],
+              ['กระแสไฟ 3 เฟส', d.sensors?.sens_current?.value],
+              ['แรงดัน', d.sensors?.sens_volt?.value],
+              ['กราวด์', d.sensors?.sens_ground?.value],
+              ['อุณหภูมิตู้ (°C)', d.current_temp],
+              ['ความชื้น (%)', d.humidity],
+              ['แรงดัน L1-L2 (V)', d.v_l1_l2],
+              ['แรงดัน L2-L3 (V)', d.v_l2_l3],
+              ['แรงดัน L3-L1 (V)', d.v_l3_l1],
+              ['กระแส L1 (A)', d.a_l1],
+              ['กระแส L2 (A)', d.a_l2],
+              ['กระแส L3 (A)', d.a_l3],
+              ['กำลังไฟ (kW)', d.power_kw],
+              ['ความต้านทานกราวด์ (Ω)', d.gnd_resistance_ohm],
+              ['แรงดันกราวด์ (V)', d.gnd_voltage_v],
+              ['ความสว่าง (lux)', d.telemetry_payload?.light_lux]
+            ].filter(([,value]) => value !== null && value !== undefined && value !== '')
+             .map(([label,value]) => `<div class="item"><span>${label}</span><br><b>${escapeHtml(value)}</b></div>`).join('')}
+          </div>
+          <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · Firmware: <b>${escapeHtml(d.firmware_version || d.telemetry_payload?.firmware_version || '-')}</b> · การเชื่อมต่อ: <b>${escapeHtml(d.connection_type || '-')}</b></div>
+          <div class="row">🕒 รับข้อมูลล่าสุด: <b>${escapeHtml(d.telemetry_received_at || '-')}</b></div>
+          <b>🔌 สถานะโซนและรีเลย์</b>
+          <div class="grid">
+            ${[1,2,3,4,5,6].map(i=>{
+              const zone='z'+i;
+              const name=d.telemetry_payload?.['z_name_'+i] || ('โซน '+i);
+              const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'UNKNOWN';
+              const gpio=d.relay_gpio_levels?.[zone] || 'UNKNOWN';
+              return `<div class="item"><b>${escapeHtml(name)}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
+            }).join('')}
           </div>
         </div>
       </div>
