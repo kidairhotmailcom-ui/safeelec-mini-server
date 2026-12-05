@@ -94,6 +94,23 @@ class MissingTelemetryTests(unittest.TestCase):
         self.assertIsNone(device["relay_state"]["z1"])
         self.assertIsNone(device["relay_gpio_levels"]["z1"])
 
+    def test_dashboard_snapshot_retains_raw_telemetry_for_search_and_detail_view(self):
+        device = copy.deepcopy(main.TEMPLATE)
+        payload = {
+            "device_id": "SAFE-001",
+            "ip_address": "192.168.1.53",
+            "firmware_version": "V4.2-R1-MAIN",
+            "z_name_1": "ไฟหน้าร้านใต้กันสาด",
+            "sens_current": "L1 1.6 A | L2 1.2 A | L3 1.5 A",
+        }
+        main._apply_dashboard_telemetry(device, {
+            "payload": payload,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        })
+        self.assertEqual(device["telemetry_payload"], payload)
+        self.assertEqual(device["ip_address"], "192.168.1.53")
+        self.assertEqual(device["firmware_version"], "V4.2-R1-MAIN")
+
     def test_unknown_backup_link_is_not_reported_as_online_or_failed(self):
         device = copy.deepcopy(main.TEMPLATE)
         device["role"] = "MASTER"
