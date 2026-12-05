@@ -1458,6 +1458,105 @@ def receive():
         "received_fields": len(normalized)
     }), 200
 
+
+def _customer_entry_device(device_id):
+    """Resolve a registered device and enforce the logged-in customer's tenant boundary."""
+    if "username" not in session:
+        return None, (jsonify({"ok": False, "error": "AUTH_REQUIRED"}), 401)
+    username = str(session.get("username", "")).strip()
+    customer_scope = str(session.get("cust_id") or USER_DB.get(username, {}).get("customer_id") or "").strip()
+    if not customer_scope:
+        return None, (jsonify({"ok": False, "error": "CUSTOMER_SCOPE_MISSING"}), 403)
+    try:
+        sync_safe_elec_device_registry(timeout=2)
+    except Exception as exc:
+        print(f"[SAFE_ELEC] customer entry registry refresh failed: {type(exc).__name__}")
+    device = next((item for item in devices if str(item.get("device_id", "")).strip() == device_id), None)
+    if not device:
+        return None, (jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404)
+    owner_customer_id = str(device.get("customer_id") or "").strip()
+    if not owner_customer_id or (customer_scope != "ALL" and owner_customer_id != customer_scope):
+        return None, (jsonify({"ok": False, "error": "DEVICE_OUTSIDE_CUSTOMER_SCOPE"}), 403)
+    project_id = _safe_elec_project_id()
+    if not project_id:
+        return None, (jsonify({"ok": False, "error": "SAFE_ELEC_STORAGE_UNAVAILABLE",
+                               "message": "ระบบจัดเก็บข้อมูลยังไม่พร้อมใช้งาน"}), 503)
+    return {"device_id": device_id, "customer_id": owner_customer_id, "project_id": project_id}, None
+
+
+@app.route("/api/customer-entries", methods=["GET", "POST"])
+def customer_entries_api():
+    data = request.get_json(silent=True) or {}
+    device_id = str(request.args.get("device_id") or data.get("device_id") or "").strip()
+    if not device_id:
+        return jsonify({"ok": False, "error": "DEVICE_ID_REQUIRED"}), 400
+    scoped, error_response = _customer_entry_device(device_id)
+    if error_response:
+        return error_response
+    if not _db_enabled():
+        return jsonify({"ok": False, "error": "SAFE_ELEC_STORAGE_UNAVAILABLE",
+                        "message": "ระบบจัดเก็บข้อมูลยังไม่พร้อมใช้งาน"}), 503
+
+    endpoint = f"{SUPABASE_URL}/rest/v1/safe_elec_customer_entries"
+    params = {
+        "project_id": f"eq.{scoped['project_id']}",
+        "customer_id": f"eq.{scoped['customer_id']}",
+        "device_id": f"eq.{scoped['device_id']}",
+        "select": "id,title,entry_date,value,unit,details,created_at",
+        "order": "created_at.desc",
+        "limit": "50",
+    }
+    if request.method == "GET":
+        try:
+            response = requests.get(endpoint, headers=_db_headers(), params=params, timeout=8)
+            response.raise_for_status()
+            return jsonify({"ok": True, "entries": response.json()})
+        except Exception as exc:
+            print(f"[SAFE_ELEC] customer entry read failed: {type(exc).__name__}")
+            return jsonify({"ok": False, "error": "CUSTOMER_ENTRY_READ_FAILED"}), 503
+
+    title = str(data.get("title") or "").strip()
+    entry_date = str(data.get("entry_date") or "").strip()
+    value = str(data.get("value") or "").strip()
+    unit = str(data.get("unit") or "").strip()
+    details = str(data.get("details") or "").strip()
+    if not title or not entry_date:
+        return jsonify({"ok": False, "error": "TITLE_AND_DATE_REQUIRED"}), 400
+    if len(title) > 160 or len(value) > 200 or len(unit) > 40 or len(details) > 4000:
+        return jsonify({"ok": False, "error": "FIELD_TOO_LONG"}), 400
+    try:
+        datetime.strptime(entry_date, "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"ok": False, "error": "INVALID_ENTRY_DATE"}), 400
+
+    record = {
+        "project_id": scoped["project_id"],
+        "customer_id": scoped["customer_id"],
+        "device_id": scoped["device_id"],
+        "created_by": str(session.get("username") or ""),
+        "title": title,
+        "entry_date": entry_date,
+        "value": value,
+        "unit": unit,
+        "details": details,
+    }
+    try:
+        response = requests.post(
+            endpoint,
+            headers={**_db_headers(), "Prefer": "return=representation"},
+            json=record,
+            timeout=8,
+        )
+        response.raise_for_status()
+        rows = response.json()
+        saved = rows[0] if rows else {}
+        return jsonify({"ok": True, "entry": saved}), 201
+    except Exception as exc:
+        print(f"[SAFE_ELEC] customer entry write failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "CUSTOMER_ENTRY_SAVE_FAILED",
+                        "message": "บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่"}), 503
+
+
 @app.route("/api/devices")
 def get_devices():
     # Match the dashboard's authentication boundary. An expired/missing session
@@ -1778,6 +1877,18 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 .hidden{display:none !important}
 .no-result{text-align:center;padding:40px 20px;color:#8ac}
 .relay-actions{display:flex;gap:8px;margin-top:8px}.relay-btn{flex:1;min-height:40px;border:0;border-radius:8px;font-weight:800;font-size:14px;cursor:pointer;color:#fff}.relay-btn.on{background:#16a34a;box-shadow:inset 0 0 0 1px #4ade80}.relay-btn.off{background:#dc2626;box-shadow:inset 0 0 0 1px #f87171}.relay-btn:disabled{opacity:.55;cursor:wait}.relay-status{font-size:12px;margin-top:6px;color:#cbd5e1}.btn-report{display:inline-block;margin-left:10px;padding:6px 12px;background:#2f9;color:#032;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px}
+.customer-entry-section{border:1px solid #36527d;background:#102344}
+.customer-entry-form{display:grid;gap:10px;margin-top:12px}
+.customer-entry-form label{display:grid;gap:5px;color:#cbd5e1;font-size:13px}
+.customer-entry-form input,.customer-entry-form textarea{width:100%;padding:10px;border:1px solid #405579;border-radius:8px;background:#0b1730;color:#fff;font:inherit}
+.customer-entry-row{display:grid;grid-template-columns:2fr 1fr;gap:8px}
+.customer-entry-save{border:0;border-radius:8px;padding:11px 14px;background:#16a34a;color:#fff;font-weight:800;cursor:pointer}
+.customer-entry-save:disabled{opacity:.6;cursor:wait}
+.customer-entry-message{font-size:12px;color:#9bd}
+.customer-entry-list{display:grid;gap:8px;margin-top:12px}
+.customer-entry-item{padding:10px;border-radius:8px;background:#1e2b4d;border:1px solid #33486c}
+.customer-entry-item small{color:#9db0cc}
+@media(max-width:520px){.customer-entry-row{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -1808,7 +1919,7 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
       <div class="row">สถานะ: <b>{{ 'ออนไลน์' if device.get('is_online') else 'ออฟไลน์' }}</b> · Firmware: {{ device.get('firmware_version', '-') or '-' }}</div>
       <div class="row">รับข้อมูลล่าสุด: {{ device.get('last_updated', '-') or '-' }}</div>
       <details class="section" open>
-        <summary><b>🔧 รีเลย์ 6 ช่องและข้อมูลเซ็นเซอร์</b></summary>
+        <summary><b>🔧 ควบคุมรีเลย์ 6 ช่อง</b></summary>
         <div class="grid">
           {% for i in range(1, 7) %}
             {% set zone = 'z' ~ i %}
@@ -1817,22 +1928,12 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
             {% set zone_name = (device.get('telemetry_payload') or {}).get('z_name_' ~ i, 'โซน ' ~ i) %}{% if 'เธ' in zone_name %}{% set zone_name = ['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'][i] %}{% endif %}
             <div class="item">
               <b>{{ zone|upper }} — {{ zone_name }}</b>
-              <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}UNKNOWN{% endif %}</div>
-              <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ gpio or 'UNKNOWN' }}</div>
+              <div>Firmware: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}ยังไม่มีการยืนยัน{% endif %}</div>
+              <div>GPIO{{ [0,11,12,13,14,15,16][i] }}: {{ 'ยังไม่มีการยืนยัน' if not gpio or gpio == 'UNKNOWN' else gpio }}</div>
               <div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true,this)">ON</button>
               <button class="relay-btn off" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false,this)">OFF</button></div>
             </div>
           {% endfor %}
-        </div>
-        {% set payload = device.get('telemetry_payload') or {} %}
-        <b>📊 ข้อมูลเซ็นเซอร์ล่าสุด</b>
-        <div class="grid">
-          <div class="item">อุณหภูมิ: {{ payload.get('sens_temp', device.get('current_temp', 'ไม่มีข้อมูล')) }}</div>
-          <div class="item">ความชื้น: {{ payload.get('humidity', device.get('humidity', 'ไม่มีข้อมูล')) }}</div>
-          <div class="item">กระแส 3 เฟส: {{ payload.get('sens_current', 'ไม่มีข้อมูล') }}</div>
-          <div class="item">แรงดัน: {{ payload.get('sens_volt', 'ไม่มีข้อมูล') }}</div>
-          <div class="item">กราวด์: {{ payload.get('sens_ground', 'ไม่มีข้อมูล') }}</div>
-          <div class="item">ความสว่าง: {{ payload.get('light_lux', 'ไม่มีข้อมูล') }}</div>
         </div>
       </details>
     </div>
@@ -1991,9 +2092,9 @@ function render(list){
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i; const actual=d.relay_state?.[zone];
               const desired=d.relay_command_state?.[zone];
-              const gpio=d.relay_gpio_levels?.[zone]||'UNKNOWN';
-              const label=actual===true?'ON':actual===false?'OFF':'UNKNOWN';
-              const command=desired===true?'ON':desired===false?'OFF':'UNKNOWN';
+              const gpio=d.relay_gpio_levels?.[zone]||'ยังไม่มีการยืนยัน';
+              const label=actual===true?'ON':actual===false?'OFF':'ยังไม่มีการยืนยัน';
+              const command=desired===true?'ON':desired===false?'OFF':'ยังไม่มีคำสั่ง';
               const names=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
               const reportedName=d.telemetry_payload?.['z_name_'+i];
               const zoneName=reportedName && !String(reportedName).includes('เธ') ? reportedName : names[i];
@@ -2002,51 +2103,10 @@ function render(list){
                 '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
             }).join('')}
           </div>
-          <b>📊 ตรวจสอบอุปกรณ์วัด</b>
-          <div class="grid">
-            ${Object.entries(d.sensors)
-              .filter(([k]) => k.startsWith('sens_'))
-              .map(([k, s]) => {
-                const shown = k === 'sens_heat'
-                  ? { ...s, name: 'แรงดันไฟ (ค่ากำหนด)', value: 320, unit: 'V', ok: null }
-                  : s;
-                const rawValue = String(shown.value ?? '');
-                const unit = String(shown.unit || '');
-                const displayValue = unit && rawValue.trim().toLowerCase().endsWith(unit.toLowerCase())
-                  ? rawValue.trim().slice(0, -unit.length).trim()
-                  : rawValue;
-                return `
-                <div class="item ${shown.ok === true ? 'ok' : shown.ok === false ? 'dang' : 'warn'}">
-                  ${getSensorIcon(shown)} ${shown.name}<br><b>${displayValue}${unit ? " " + unit : ""}</b>
-                </div>`;
-              }).join('')}
-          </div>
         </div>
       </div>
       <div class="${currentView!=='full'?'hidden':''}">
         <div class="section">
-          <b>📈 ข้อมูลวัดและสถานะล่าสุด</b>
-          <div class="grid">
-            ${[
-              ['อุณหภูมิ', d.sensors?.sens_temp?.value ?? d.current_temp],
-              ['กระแสไฟ 3 เฟส', d.sensors?.sens_current?.value],
-              ['แรงดัน', d.sensors?.sens_volt?.value],
-              ['กราวด์', d.sensors?.sens_ground?.value],
-              ['อุณหภูมิตู้ (°C)', d.current_temp],
-              ['ความชื้น (%)', d.humidity],
-              ['แรงดัน L1-L2 (V)', d.v_l1_l2],
-              ['แรงดัน L2-L3 (V)', d.v_l2_l3],
-              ['แรงดัน L3-L1 (V)', d.v_l3_l1],
-              ['กระแส L1 (A)', d.a_l1],
-              ['กระแส L2 (A)', d.a_l2],
-              ['กระแส L3 (A)', d.a_l3],
-              ['กำลังไฟ (kW)', d.power_kw],
-              ['ความต้านทานกราวด์ (Ω)', d.gnd_resistance_ohm],
-              ['แรงดันกราวด์ (V)', d.gnd_voltage_v],
-              ['ความสว่าง (lux)', d.telemetry_payload?.light_lux]
-            ].filter(([,value]) => value !== null && value !== undefined && value !== '')
-             .map(([label,value]) => `<div class="item"><span>${label}</span><br><b>${escapeHtml(value)}</b></div>`).join('')}
-          </div>
           <div class="row">🌐 IP: <b>${escapeHtml(d.ip_address || d.telemetry_payload?.ip_address || '-')}</b> · Firmware: <b>${escapeHtml(d.firmware_version || d.telemetry_payload?.firmware_version || '-')}</b> · การเชื่อมต่อ: <b>${escapeHtml(d.connection_type || '-')}</b></div>
           <div class="row">🕒 รับข้อมูลล่าสุด: <b>${escapeHtml(d.telemetry_received_at || '-')}</b></div>
           <b>🔌 สถานะโซนและรีเลย์</b>
@@ -2056,15 +2116,91 @@ function render(list){
               const defaultNames=['','ไฟหน้าร้านใต้กันสาด','ไฟโลโก้ป้าย','ไฟป้ายเสาสูง','ไฟลานจอด','ล็อคเลข7','ไฟข้างร้าน'];
               const reportedName=d.telemetry_payload?.['z_name_'+i];
               const name=reportedName && !String(reportedName).includes('เธ') ? reportedName : defaultNames[i];
-              const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'UNKNOWN';
-              const gpio=d.relay_gpio_levels?.[zone] || 'UNKNOWN';
+              const state=d.relay_state?.[zone]===true?'ON':d.relay_state?.[zone]===false?'OFF':'ยังไม่มีการยืนยัน';
+              const gpio=d.relay_gpio_levels?.[zone] || 'ยังไม่มีการยืนยัน';
               return `<div class="item"><b>${escapeHtml(name)}</b><br>${zone.toUpperCase()}: ${state} · GPIO: ${gpio}</div>`;
             }).join('')}
           </div>
         </div>
       </div>
     </div>
+        <div class="section customer-entry-section">
+        <b>📝 แบบฟอร์มบันทึกข้อมูลของลูกค้า</b>
+        <form class="customer-entry-form" data-device-id="${escapeHtml(d.device_id)}" onsubmit="saveCustomerEntry(event,this)">
+          <label>หัวข้อข้อมูล <input name="title" type="text" maxlength="160" placeholder="เช่น บันทึกการตรวจพื้นที่" required></label>
+          <label>วันที่ <input name="entry_date" type="date" required></label>
+          <div class="customer-entry-row">
+            <label>ค่าข้อมูล <input name="value" type="text" maxlength="200" placeholder="กรอกค่าที่ต้องการบันทึก"></label>
+            <label>หน่วย <input name="unit" type="text" maxlength="40" placeholder="เช่น V, A, °C"></label>
+          </div>
+          <label>รายละเอียด / หมายเหตุ <textarea name="details" rows="3" maxlength="4000" placeholder="กรอกรายละเอียดเพิ่มเติม"></textarea></label>
+          <button class="customer-entry-save" type="submit">บันทึกข้อมูล</button>
+          <span class="customer-entry-message" role="status"></span>
+        </form>
+        <div class="customer-entry-list" aria-live="polite">กำลังโหลดข้อมูลที่บันทึกไว้...</div>
+      </div>
+    </div>
   `).join('');
+  list.forEach(d => loadCustomerEntries(d.device_id));
+}
+
+function escapeEntryText(value){
+  return escapeHtml(value == null ? '' : String(value));
+}
+async function loadCustomerEntries(deviceId){
+  const form = Array.from(document.querySelectorAll('.customer-entry-form'))
+    .find(item => item.dataset.deviceId === deviceId);
+  if (!form) return;
+  const list = form.parentElement.querySelector('.customer-entry-list');
+  try {
+    const response = await fetch('/api/customer-entries?device_id=' + encodeURIComponent(deviceId), {
+      cache:'no-store', credentials:'same-origin', headers:{'Accept':'application/json'}
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) throw new Error(result.message || result.error || ('HTTP ' + response.status));
+    if (!Array.isArray(result.entries) || result.entries.length === 0) {
+      list.textContent = 'ยังไม่มีข้อมูลที่บันทึกไว้';
+      return;
+    }
+    list.innerHTML = result.entries.map(entry => (
+      '<div class="customer-entry-item"><b>' + escapeEntryText(entry.title) + '</b><br>' +
+      '<small>' + escapeEntryText(entry.entry_date || '') + ' · ' +
+      escapeEntryText(entry.created_at || '') + '</small>' +
+      (entry.value ? '<div>ค่า: ' + escapeEntryText(entry.value) +
+        (entry.unit ? ' ' + escapeEntryText(entry.unit) : '') + '</div>' : '') +
+      (entry.details ? '<div>' + escapeEntryText(entry.details) + '</div>' : '') +
+      '</div>'
+    )).join('');
+  } catch (error) {
+    list.textContent = 'โหลดข้อมูลที่บันทึกไว้ไม่สำเร็จ: ' + (error.message || error);
+  }
+}
+async function saveCustomerEntry(event, form){
+  event.preventDefault();
+  const message = form.querySelector('.customer-entry-message');
+  const button = form.querySelector('.customer-entry-save');
+  const payload = Object.fromEntries(new FormData(form).entries());
+  payload.device_id = form.dataset.deviceId;
+  button.disabled = true;
+  message.textContent = 'กำลังบันทึก...';
+  try {
+    const response = await fetch('/api/customer-entries', {
+      method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify(payload)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) throw new Error(result.message || result.error || ('HTTP ' + response.status));
+    message.textContent = 'บันทึกข้อมูลเรียบร้อยแล้ว';
+    form.reset();
+    const dateInput = form.querySelector('[name="entry_date"]');
+    if (dateInput) dateInput.value = new Date().toLocaleDateString('en-CA');
+    await loadCustomerEntries(payload.device_id);
+  } catch (error) {
+    message.textContent = 'บันทึกไม่สำเร็จ: ' + (error.message || error);
+  } finally {
+    button.disabled = false;
+  }
 }
 async function setRelay(deviceId, zone, state, button) {
   const card = button ? button.closest('.item') : null;
