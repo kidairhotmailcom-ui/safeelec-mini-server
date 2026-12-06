@@ -8,8 +8,8 @@ API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
 UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/upload"
 
-if [[ -z "${JARVIS_OWNER_ACCESS_TOKEN:-}" || "${#JARVIS_OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
-  echo "ERROR: JARVIS_OWNER_ACCESS_TOKEN must be configured as a protected Buildkite secret." >&2
+if [[ -z "${OWNER_ACCESS_TOKEN:-}" || "${#OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
+  echo "ERROR: OWNER_ACCESS_TOKEN must be configured as a protected Buildkite secret." >&2
   exit 1
 fi
 
@@ -44,7 +44,7 @@ PY
   curl --fail --silent --show-error \
     --connect-timeout 15 --max-time 180 \
     --request POST \
-    --header "Authorization: Bearer ${JARVIS_OWNER_ACCESS_TOKEN}" \
+    --header "Authorization: Bearer ${OWNER_ACCESS_TOKEN}" \
     --header "Content-Type: application/octet-stream" \
     --header "X-Firmware-Version: $version" \
     --header "X-Firmware-Device-Id: $device_id" \
