@@ -2225,6 +2225,9 @@ relay_state = {
     "SAFE-001": {"z1": False, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False},
     "SAFE-001-BAK": {"z1": False, "z2": False, "z3": False, "z4": False, "z5": False, "z6": False},
 }
+# Volatile fallback queue is used only when Supabase persistence is disabled.
+# Each poll returns one zone command; it never reconstructs a six-zone snapshot.
+relay_command_queue = {"SAFE-001": [], "SAFE-001-BAK": []}
 
 
 def _load_safe_elec_relay_command_state(device_id):
@@ -2256,6 +2259,36 @@ def _load_safe_elec_relay_command_state(device_id):
             state[zone] = desired
             resolved.add(zone)
     return state
+
+
+def _load_next_safe_elec_relay_command(device_id):
+    """Return one oldest pending zone command, never a six-zone desired-state snapshot."""
+    if not _db_enabled():
+        queue = relay_command_queue.get(device_id, [])
+        return queue.pop(0) if queue else None
+    response = requests.get(
+        f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
+        headers=_db_headers(),
+        params={
+            "device_id": f"eq.{device_id}",
+            "command_type": "eq.relay_zone",
+            "status": "eq.pending",
+            "select": "id,command_payload,created_at",
+            "order": "created_at.asc",
+            "limit": "100",
+        },
+        timeout=5,
+    )
+    response.raise_for_status()
+    for row in response.json():
+        payload = row.get("command_payload")
+        if not isinstance(payload, dict):
+            continue
+        zone = payload.get("zone")
+        desired = payload.get("state")
+        if zone in {f"z{i}" for i in range(1, 7)} and type(desired) is bool and row.get("id") is not None:
+            return {"id": str(row["id"]), "zone": zone, "state": desired}
+    return None
 
 
 def _persist_safe_elec_relay_command(device_id, zone, desired_state, requested_by):
@@ -2364,6 +2397,12 @@ def set_command():
             print(f"[SAFE_ELEC] relay command persistence failed: {type(exc).__name__}")
             return jsonify({"ok": False, "error": "RELAY_COMMAND_PERSISTENCE_FAILED"}), 503
     relay_state[dev_id][zone] = state
+    if not _db_enabled():
+        relay_command_queue.setdefault(dev_id, []).append({
+            "id": f"memory-{time.time_ns()}",
+            "zone": zone,
+            "state": state,
+        })
     return jsonify({
         "ok": True, "device_id": dev_id, "zone": zone,
         "desired_state": state, "command_id": command_id,
@@ -2374,29 +2413,17 @@ def set_command():
 # --- API ส่งคำสั่งให้ ESP ---
 @app.route("/api/command", methods=["GET"])
 def get_command():
-    import hashlib, json
     dev_id = request.args.get("device_id", "").strip()
     known_device = any(d["device_id"] == dev_id for d in devices)
     if not known_device:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
     try:
-        s = _load_safe_elec_relay_command_state(dev_id)
+        command = _load_next_safe_elec_relay_command(dev_id)
     except Exception as exc:
         print(f"[SAFE_ELEC] relay command read failed: {type(exc).__name__}")
         return jsonify({"ok": False, "error": "RELAY_COMMAND_READ_FAILED"}), 503
-    if s is None:
-        return jsonify({"ok": False, "error": "COMMAND_STATE_NOT_FOUND"}), 404
-    hash_str = json.dumps(s, sort_keys=True)
-    cmd_hash = hashlib.md5(hash_str.encode()).hexdigest()[:8]
-    return jsonify({
-        "cmd_hash": cmd_hash,
-        "z1": s.get("z1", False),
-        "z2": s.get("z2", False),
-        "z3": s.get("z3", False),
-        "z4": s.get("z4", False),
-        "z5": s.get("z5", False),
-        "z6": s.get("z6", False)
-    })
+    # A null command means no new action. Do not send the full six-zone state here.
+    return jsonify({"ok": True, "device_id": dev_id, "command": command})
   # --- API ส่งคำสั่งให้ ESP32 ด้วย Device Token ---
 @app.route("/api/device/command", methods=["GET"])
 @device_api_required
