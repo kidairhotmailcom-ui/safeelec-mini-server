@@ -2228,6 +2228,8 @@ relay_state = {
 # Volatile fallback queue is used only when Supabase persistence is disabled.
 # Each poll returns one zone command; it never reconstructs a six-zone snapshot.
 relay_command_queue = {"SAFE-001": [], "SAFE-001-BAK": []}
+# Commands older than this are stale and must never energize a relay after a long outage.
+SAFE_ELEC_RELAY_COMMAND_TTL_SECONDS = 120
 
 
 def _load_safe_elec_relay_command_state(device_id):
@@ -2273,6 +2275,7 @@ def _load_next_safe_elec_relay_command(device_id):
             "device_id": f"eq.{device_id}",
             "command_type": "eq.relay_zone",
             "status": "eq.pending",
+            "created_at": f"gte.{datetime.fromtimestamp(time.time() - SAFE_ELEC_RELAY_COMMAND_TTL_SECONDS, tz=timezone.utc).isoformat()}",
             "select": "id,command_payload,created_at",
             "order": "created_at.asc",
             "limit": "100",
