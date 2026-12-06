@@ -15,6 +15,14 @@ steps:
 
       echo "== Compile SAFE-ELEC MASTER and BACKUP firmware =="
       bash scripts/ci-compile-firmware.sh
+      bash -n scripts/upload-firmware-to-jarvis.sh
+
+      if [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
+        echo "== Upload validated MAIN and BACKUP firmware to JARVIS Private Storage =="
+        bash scripts/upload-firmware-to-jarvis.sh
+      else
+        echo "PR build: firmware upload is intentionally skipped until merge to main."
+      fi
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     timeout_in_minutes: 30
