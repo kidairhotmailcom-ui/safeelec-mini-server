@@ -19,6 +19,7 @@ import hmac
 import hashlib
 import math
 import time
+import threading
 from functools import wraps
 
 # ==============================
@@ -363,11 +364,13 @@ CONFIG = {
     },
     "ALERT": {
         "ENABLED": True,
-        "LINE_TOKEN": os.environ.get("LINE_TOKEN", ""),
+        "LINE_TOKEN": os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", os.environ.get("LINE_TOKEN", "")),
+        "LINE_TO": os.environ.get("LINE_TO", os.environ.get("LINE_USER_ID", os.environ.get("LINE_GROUP_ID", ""))),
         "EMAIL_TO": os.environ.get("EMAIL_TO", ""),
         "EMAIL_FROM": os.environ.get("EMAIL_FROM", ""),
-        "SMTP_SERVER": "smtp.gmail.com",  
-        "SMTP_PORT": 587,
+        "SMTP_SERVER": os.environ.get("SMTP_SERVER", "smtp.gmail.com"),
+        "SMTP_PORT": int(os.environ.get("SMTP_PORT", "587")),
+        "SMTP_USE_TLS": os.environ.get("SMTP_USE_TLS", "true").strip().lower() in ("1", "true", "yes", "on"),
         "SMTP_PASS": os.environ.get("SMTP_PASS", ""),
         "SEND_REPEAT_DELAY_MIN": 30,
     },
@@ -516,39 +519,35 @@ for dev_id, site, cust, prov, stype in DEVICE_LIST:
     devices.append(d)
 
 def send_line_alert(message):
-    token = CONFIG["ALERT"]["LINE_TOKEN"]
-    if not token or not CONFIG["ALERT"]["ENABLED"]:
-        print("[LINE] ข้ามส่ง: ยังไม่ได้ตั้งค่า Token หรือปิดใช้งาน")
+    """Send through LINE Messaging API (LINE Notify was discontinued in 2025)."""
+    cfg = CONFIG["ALERT"]
+    token = cfg.get("LINE_TOKEN", "")
+    recipient = cfg.get("LINE_TO", "")
+    if not token or not recipient or not cfg["ENABLED"]:
+        print("[LINE] Messaging API ยังไม่พร้อม: ต้องมี channel access token และ LINE user/group ID")
         return False
     try:
-        url = "https://notify-api.line.me/api/notify"
-        headers = {"Authorization": f"Bearer {token}"}
-        data = {"message": f"\n{message}"}
-        res = requests.post(url, headers=headers, data=data, timeout=15)
-        if res.status_code == 200:
-            print("[LINE] ส่งสำเร็จ ✅")
+        response = requests.post(
+            "https://api.line.me/v2/bot/message/push",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"to": recipient, "messages": [{"type": "text", "text": str(message)[:4500]}]},
+            timeout=8,
+        )
+        if response.status_code == 200:
+            print("[LINE] Messaging API ส่งสำเร็จ")
             return True
-        else:
-            print(f"[LINE] ส่งไม่สำเร็จ: รหัส {res.status_code} — {res.text}")
-            return False
-    except Exception as e:
-        print(f"[LINE] ผิดพลาด: {type(e).__name__} — {e}")
+        print(f"[LINE] Messaging API ส่งไม่สำเร็จ: HTTP {response.status_code}")
         return False
+    except Exception as exc:
+        print(f"[LINE] Messaging API ผิดพลาด: {type(exc).__name__}")
+        return False
+
 
 def send_email_alert(subject, body, to_email=None, attach_file=None):
     cfg = CONFIG["ALERT"]
     recipient = to_email or cfg["EMAIL_TO"]
-    
-    print(f"[อีเมล] ถึง: {recipient}")
-    print(f"[อีเมล] จาก: {cfg['EMAIL_FROM']}")
-    print(f"[อีเมล] เซิร์ฟเวอร์: {cfg['SMTP_SERVER']}:{cfg['SMTP_PORT']}")
-    print(f"[อีเมล] SMTP_PASS มีค่า: {'✅ ใช่' if cfg['SMTP_PASS'] else '❌ ไม่มี'}")
-    
-    if not recipient:
-        print("[อีเมล] ❌ ขาด EMAIL_TO")
-        return False
-    if not cfg["SMTP_PASS"]:
-        print("[อีเมล] ❌ ขาด SMTP_PASS")
+    if not recipient or not cfg["SMTP_PASS"] or not cfg["EMAIL_FROM"]:
+        print("[อีเมล] ยังส่งไม่ได้: ตรวจ EMAIL_TO, EMAIL_FROM และ SMTP_PASS")
         return False
     try:
         msg = MIMEMultipart()
@@ -559,27 +558,29 @@ def send_email_alert(subject, body, to_email=None, attach_file=None):
         if attach_file:
             from email.mime.base import MIMEBase
             from email import encoders
-            part = MIMEBase('application', 'octet-stream')
+            part = MIMEBase("application", "octet-stream")
             part.set_payload(attach_file["data"])
             encoders.encode_base64(part)
-            part.add_header(
-                 "Content-Disposition",
-                 f"attachment; filename=\"{attach_file['name']}\"",
-            )
+            part.add_header("Content-Disposition", f'attachment; filename="{attach_file["name"]}"')
             msg.attach(part)
-        # with smtplib.SMTP(cfg["SMTP_SERVER"], cfg["SMTP_PORT"], timeout=15) as server:
-        #    server.set_debuglevel(1)
-        #    print("[อีเมล] เริ่ม TLS...")
-        #    server.starttls()
-        #    print("[อีเมล] กำลังเข้าสู่ระบบ...")
-        #    server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
-        #    print("[อีเมล] กำลังส่ง...")
-        #    server.send_message(msg)
-        print("[อีเมล] ⏭️ ข้ามส่ง — ปิดชั่วคราวบน Render")
+
+        port = int(cfg["SMTP_PORT"])
+        if port == 465:
+            with smtplib.SMTP_SSL(cfg["SMTP_SERVER"], port, timeout=8) as server:
+                server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(cfg["SMTP_SERVER"], port, timeout=8) as server:
+                if cfg.get("SMTP_USE_TLS", True):
+                    server.starttls()
+                server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
+                server.send_message(msg)
+        print(f"[อีเมล] ส่งสำเร็จถึง {recipient}")
+        return True
+    except Exception as exc:
+        print(f"[อีเมล] ส่งไม่สำเร็จ: {type(exc).__name__}: {exc}")
         return False
-    except Exception as e:
-        print(f"[อีเมล] ส่งไม่สำเร็จ: {e}")
-        return False
+
 
 def should_send_alert(dev):
     if not CONFIG["ALERT"]["ENABLED"]:
@@ -621,20 +622,42 @@ def build_alert_message(dev):
     msg += f"\nดูรายละเอียด: {request.host_url}\n{'='*35}"
     return msg
 
+def _send_alert_channels(dev, subject, message):
+    try:
+        line_ok = send_line_alert(message)
+        email_ok = send_email_alert(subject, message)
+        if line_ok or email_ok:
+            dev["last_alert_sent"] = _now_bangkok()
+            print(f"[ALERT] ส่งสำเร็จ: LINE={line_ok}, EMAIL={email_ok}, DEVICE={dev['device_id']}")
+        else:
+            print(f"[ALERT] ยังไม่มีช่องทางส่งสำเร็จ: DEVICE={dev['device_id']}")
+    finally:
+        dev["_alert_sending"] = False
+
+
 def trigger_alert(dev):
-    if not should_send_alert(dev):
+    if not should_send_alert(dev) or dev.get("_alert_sending"):
         return
-    msg = build_alert_message(dev)
-    line_ok = send_line_alert(msg)
     status_text = {
         "offline": "ขาดการติดต่อ",
         "warning": "เฝ้าระวัง",
         "critical": "แจ้งเตือนรุนแรง"
     }.get(dev["alert_level"], "แจ้งเตือน")
-    email_ok = send_email_alert(f"{dev['device_id']} — {status_text}", msg)
-    if line_ok or email_ok:
-        dev["last_alert_sent"] = _now_bangkok()
-        print(f"✅ ส่งแจ้งเตือนสำเร็จ: {dev['device_id']}")
+    message = build_alert_message(dev)
+    subject = f"{dev['device_id']} — {status_text}"
+    # Keep outbound notification latency out of Flask page/API requests.
+    dev["_alert_sending"] = True
+    try:
+        threading.Thread(
+            target=_send_alert_channels,
+            args=(dev, subject, message),
+            name=f"safeelec-alert-{dev['device_id']}",
+            daemon=True,
+        ).start()
+    except Exception:
+        dev["_alert_sending"] = False
+        raise
+
 
 def generate_excel_report():
     output = io.BytesIO()
