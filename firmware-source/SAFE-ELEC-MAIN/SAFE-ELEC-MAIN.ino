@@ -368,6 +368,7 @@ const int RELAY_PINS[6] = { PIN_RELAY_Z1, PIN_RELAY_Z2, PIN_RELAY_Z3, PIN_RELAY_
 SemaphoreHandle_t gEepromMutex = NULL;
 QueueHandle_t     alertQ = NULL;
 portMUX_TYPE      cfgMux = portMUX_INITIALIZER_UNLOCKED;
+portMUX_TYPE      commandMux = portMUX_INITIALIZER_UNLOCKED;
 TaskHandle_t      cloudTaskHandle = NULL;
 volatile uint32_t cloudHeartbeatCount = 0;
 
@@ -437,7 +438,8 @@ bool timeSynced = false;
 unsigned long lastSend = 0;
 unsigned long lastCommandCheck = 0;
 const unsigned long COMMAND_CHECK_INTERVAL = 3000;
-String lastCommandHash = "";
+char lastCommandHash[64] = {0};
+char pendingCommandId[64] = {0};
 volatile bool cloudForceSync = false;
 volatile bool timerReapply = false;
 volatile bool cfgDirty = false;
@@ -797,7 +799,10 @@ bool setRelayZoneSrc(int zone, bool state, RelaySource src) {
     if (src == SRC_TIMER && pirHoldZone(zone)) return false;
   }
   // คำสั่ง "ปิด" อนุญาตเสมอ
-  if (relayZone[zone] == state) return true;
+  if (relayZone[zone] == state) {
+    digitalWrite(RELAY_PINS[zone], state ? RELAY_ON : RELAY_OFF);
+    return true;
+  }
   relayZone[zone] = state;
   digitalWrite(RELAY_PINS[zone], state ? RELAY_ON : RELAY_OFF);
   Serial.printf("[RELAY] Z%d — %s: %s\n", zone + 1, CIRCUIT_NAMES[zone], state ? "เปิด ✅" : "ปิด ❌");
@@ -1695,7 +1700,7 @@ void sendCloudStatus() {
   // ค่านี้ใช้เฉพาะการส่งออก ตรรกะความปลอดภัยใช้ค่าจริง (NaN) เสมอ
   float sendT = !isnan(tC) ? tC : (!isnan(lastGoodT) ? lastGoodT : 25.0f);
 
-  StaticJsonDocument<1280> doc;
+  StaticJsonDocument<2048> doc;
   doc["device_id"] = DEVICE_ID;
   doc["device_role"] = DEVICE_ROLE;
   doc["firmware_version"] = SYS_VER;
@@ -1732,12 +1737,17 @@ void sendCloudStatus() {
   doc["cut_awning_light"] = hc595GetSr2(SR2_CUT_AWNING);
   doc["cut_parking_light"] = hc595GetSr2(SR2_CUT_PARKING);
   doc["pir_detected"] = pirDetected;
-#if SEND_EXTRA_FIELDS
-  doc["sensor_ok"] = sensorsOk;
   doc["err_code"] = errCode;
   doc["safety_latched"] = safetyLockout();
+#if SEND_EXTRA_FIELDS
+  doc["sensor_ok"] = sensorsOk;
 #endif
 
+  if (doc.overflowed()) {
+    Serial.printf("[CLOUD] JSON overflow: capacity=%u bytes\n", (unsigned)doc.capacity());
+    cloudResult(false, "status");
+    return;
+  }
   String payload;
   serializeJson(doc, payload);
 
@@ -1778,14 +1788,20 @@ void checkCloudCommand() {
       JsonObject command = doc["command"].as<JsonObject>();
       String commandId = command["id"] | "";
       String zoneKey = command["zone"] | "";
-      if (commandId.length() && commandId != lastCommandHash &&
+      if (commandId.length() &&
           zoneKey.length() == 2 && zoneKey[0] == 'z' &&
           zoneKey[1] >= '1' && zoneKey[1] <= '6' &&
           command["state"].is<bool>()) {
         const int zoneIndex = zoneKey[1] - '1';
-        pendingCmd[zoneIndex] = command["state"].as<bool>() ? 1 : 0;
-        lastCommandHash = commandId;
-        Serial.printf("[เว็บ] รับคำสั่งเดี่ยว %s → %s\n",
+        bool queued = false;
+        portENTER_CRITICAL(&commandMux);
+        if (strcmp(commandId.c_str(), lastCommandHash) != 0) {
+          pendingCmd[zoneIndex] = command["state"].as<bool>() ? 1 : 0;
+          strlcpy(pendingCommandId, commandId.c_str(), sizeof(pendingCommandId));
+          queued = true;
+        }
+        portEXIT_CRITICAL(&commandMux);
+        if (queued) Serial.printf("[เว็บ] รับคำสั่งเดี่ยว %s → %s\n",
           zoneKey.c_str(), command["state"].as<bool>() ? "ON" : "OFF");
       }
     }
@@ -1798,11 +1814,23 @@ void checkCloudCommand() {
 
 void applyPendingCommands() {
   for (int i = 0; i < 6; i++) {
-    int8_t v = pendingCmd[i];
-    if (v < 0) continue;
+    int8_t v = -1;
+    char commandId[sizeof(pendingCommandId)] = {0};
+    portENTER_CRITICAL(&commandMux);
+    v = pendingCmd[i];
     pendingCmd[i] = -1;
-    if (relayZone[i] == (v == 1)) continue;
+    strlcpy(commandId, pendingCommandId, sizeof(commandId));
+    portEXIT_CRITICAL(&commandMux);
+    if (v < 0) continue;
+
+    // Reassert the physical output even when the in-memory state already matches.
     bool ok = setRelayZoneSrc(i, v == 1, SRC_MANUAL);
+    if (ok && commandId[0]) {
+      portENTER_CRITICAL(&commandMux);
+      strlcpy(lastCommandHash, commandId, sizeof(lastCommandHash));
+      if (strcmp(pendingCommandId, commandId) == 0) pendingCommandId[0] = '\0';
+      portEXIT_CRITICAL(&commandMux);
+    }
     Serial.printf("[เว็บ] Z%d → %s %s\n", i + 1, v ? "เปิด ✅" : "ปิด ❌", ok ? "" : "(ถูกปฏิเสธ)");
   }
 }
