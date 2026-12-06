@@ -567,7 +567,7 @@ def send_email_alert(subject, body, to_email=None, attach_file=None):
                  f"attachment; filename=\"{attach_file['name']}\"",
             )
             msg.attach(part)
-        with smtplib.SMTP(cfg["SMTP_SERVER"], cfg["SMTP_PORT"], timeout=20) as server:
+        with smtplib.SMTP(cfg["SMTP_SERVER"], cfg["SMTP_PORT"], timeout=3) as server:
             server.ehlo()
             server.starttls()
             server.ehlo()
@@ -628,10 +628,13 @@ def trigger_alert(dev):
         "warning": "เฝ้าระวัง",
         "critical": "แจ้งเตือนรุนแรง"
     }.get(dev["alert_level"], "แจ้งเตือน")
+    # Never let an unavailable SMTP route stall the web worker or retry on every device heartbeat.
     email_ok = send_email_alert(f"{dev['device_id']} — {status_text}", msg)
+    dev["last_alert_sent"] = _now_bangkok()
     if email_ok:
-        dev["last_alert_sent"] = _now_bangkok()
         print(f"✅ ส่งแจ้งเตือนสำเร็จ: {dev['device_id']}")
+    else:
+        print(f"⚠️ ส่ง Gmail ไม่สำเร็จ; พักการลองซ้ำ {CONFIG['ALERT']['SEND_REPEAT_DELAY_MIN']} นาที: {dev['device_id']}")
 
 def generate_excel_report():
     output = io.BytesIO()
