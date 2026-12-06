@@ -624,13 +624,14 @@ def build_alert_message(dev):
 
 def _send_alert_channels(dev, subject, message):
     try:
-        line_ok = send_line_alert(message)
+        # LINE is intentionally dormant until its Messaging API credentials and
+        # recipient are configured and verified. Do not call it on every alert.
         email_ok = send_email_alert(subject, message)
-        if line_ok or email_ok:
+        if email_ok:
             dev["last_alert_sent"] = _now_bangkok()
-            print(f"[ALERT] ส่งสำเร็จ: LINE={line_ok}, EMAIL={email_ok}, DEVICE={dev['device_id']}")
+            print(f"[ALERT] Gmail ส่งสำเร็จ: DEVICE={dev['device_id']}")
         else:
-            print(f"[ALERT] ยังไม่มีช่องทางส่งสำเร็จ: DEVICE={dev['device_id']}")
+            print(f"[ALERT] Gmail ยังส่งไม่สำเร็จ: DEVICE={dev['device_id']}")
     finally:
         dev["_alert_sending"] = False
 
@@ -645,7 +646,6 @@ def trigger_alert(dev):
     }.get(dev["alert_level"], "แจ้งเตือน")
     message = build_alert_message(dev)
     subject = f"{dev['device_id']} — {status_text}"
-    # Keep outbound notification latency out of Flask page/API requests.
     dev["_alert_sending"] = True
     try:
         threading.Thread(
