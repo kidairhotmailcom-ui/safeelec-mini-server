@@ -567,16 +567,14 @@ def send_email_alert(subject, body, to_email=None, attach_file=None):
                  f"attachment; filename=\"{attach_file['name']}\"",
             )
             msg.attach(part)
-        # with smtplib.SMTP(cfg["SMTP_SERVER"], cfg["SMTP_PORT"], timeout=15) as server:
-        #    server.set_debuglevel(1)
-        #    print("[อีเมล] เริ่ม TLS...")
-        #    server.starttls()
-        #    print("[อีเมล] กำลังเข้าสู่ระบบ...")
-        #    server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
-        #    print("[อีเมล] กำลังส่ง...")
-        #    server.send_message(msg)
-        print("[อีเมล] ⏭️ ข้ามส่ง — ปิดชั่วคราวบน Render")
-        return False
+        with smtplib.SMTP(cfg["SMTP_SERVER"], cfg["SMTP_PORT"], timeout=20) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
+            server.send_message(msg)
+        print(f"[อีเมล] ✅ ส่งสำเร็จ ถึง: {recipient}")
+        return True
     except Exception as e:
         print(f"[อีเมล] ส่งไม่สำเร็จ: {e}")
         return False
@@ -625,14 +623,13 @@ def trigger_alert(dev):
     if not should_send_alert(dev):
         return
     msg = build_alert_message(dev)
-    line_ok = send_line_alert(msg)
     status_text = {
         "offline": "ขาดการติดต่อ",
         "warning": "เฝ้าระวัง",
         "critical": "แจ้งเตือนรุนแรง"
     }.get(dev["alert_level"], "แจ้งเตือน")
     email_ok = send_email_alert(f"{dev['device_id']} — {status_text}", msg)
-    if line_ok or email_ok:
+    if email_ok:
         dev["last_alert_sent"] = _now_bangkok()
         print(f"✅ ส่งแจ้งเตือนสำเร็จ: {dev['device_id']}")
 
