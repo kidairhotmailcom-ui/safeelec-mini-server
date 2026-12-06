@@ -543,15 +543,64 @@ def send_line_alert(message):
         return False
 
 
+def _gmail_oauth_value(*names):
+    """Read the first configured Gmail OAuth variable without exposing its value."""
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
 def send_email_alert(subject, body, to_email=None, attach_file=None):
+    """Send mail through Gmail API over HTTPS; SMTP is deliberately not used on Render Free."""
     cfg = CONFIG["ALERT"]
     recipient = to_email or cfg["EMAIL_TO"]
-    if not recipient or not cfg["SMTP_PASS"] or not cfg["EMAIL_FROM"]:
-        print("[อีเมล] ยังส่งไม่ได้: ตรวจ EMAIL_TO, EMAIL_FROM และ SMTP_PASS")
+    sender = cfg["EMAIL_FROM"] or _gmail_oauth_value("GMAIL_SENDER", "GOOGLE_EMAIL")
+    client_id = _gmail_oauth_value(
+        "GOOGLE_CLIENT_ID", "GMAIL_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_ID",
+        "GMAIL_OAUTH_CLIENT_ID"
+    )
+    client_secret = _gmail_oauth_value(
+        "GOOGLE_CLIENT_SECRET", "GMAIL_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET",
+        "GMAIL_OAUTH_CLIENT_SECRET"
+    )
+    refresh_token = _gmail_oauth_value(
+        "GOOGLE_REFRESH_TOKEN", "GMAIL_REFRESH_TOKEN", "GOOGLE_OAUTH_REFRESH_TOKEN",
+        "GMAIL_OAUTH_REFRESH_TOKEN"
+    )
+    if not recipient:
+        print("[Gmail API] ส่งไม่ได้: ไม่พบผู้รับ EMAIL_TO")
         return False
+    if not client_id or not client_secret or not refresh_token:
+        print("[Gmail API] ส่งไม่ได้: OAuth credentials are not visible to this service")
+        return False
+    if not sender:
+        print("[Gmail API] ส่งไม่ได้: ไม่พบ EMAIL_FROM")
+        return False
+
     try:
+        token_response = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=15,
+        )
+        if not token_response.ok:
+            print(f"[Gmail API] OAuth refresh failed: HTTP {token_response.status_code}")
+            return False
+        access_token = token_response.json().get("access_token")
+        if not access_token:
+            print("[Gmail API] OAuth refresh failed: access token missing")
+            return False
+
         msg = MIMEMultipart()
-        msg["From"] = cfg["EMAIL_FROM"]
+        msg["From"] = sender
         msg["To"] = recipient
         msg["Subject"] = f"SAFE-ELEC: {subject}"
         msg.attach(MIMEText(body, "plain", "utf-8"))
@@ -561,26 +610,32 @@ def send_email_alert(subject, body, to_email=None, attach_file=None):
             part = MIMEBase("application", "octet-stream")
             part.set_payload(attach_file["data"])
             encoders.encode_base64(part)
-            part.add_header("Content-Disposition", f'attachment; filename="{attach_file["name"]}"')
+            part.add_header(
+                "Content-Disposition",
+                f'attachment; filename="{attach_file["name"]}"'
+            )
             msg.attach(part)
 
-        port = int(cfg["SMTP_PORT"])
-        if port == 465:
-            with smtplib.SMTP_SSL(cfg["SMTP_SERVER"], port, timeout=8) as server:
-                server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(cfg["SMTP_SERVER"], port, timeout=8) as server:
-                if cfg.get("SMTP_USE_TLS", True):
-                    server.starttls()
-                server.login(cfg["EMAIL_FROM"], cfg["SMTP_PASS"])
-                server.send_message(msg)
-        print(f"[อีเมล] ส่งสำเร็จถึง {recipient}")
+        import base64
+        raw_message = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+        send_response = requests.post(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"raw": raw_message},
+            timeout=20,
+        )
+        if not send_response.ok:
+            print(f"[Gmail API] ส่งไม่สำเร็จ: HTTP {send_response.status_code}")
+            return False
+        message_id = send_response.json().get("id", "")
+        print(f"[Gmail API] ส่งสำเร็จถึง {recipient}; message_id={message_id}")
         return True
-    except Exception as exc:
-        print(f"[อีเมล] ส่งไม่สำเร็จ: {type(exc).__name__}: {exc}")
+    except requests.RequestException as exc:
+        print(f"[Gmail API] เครือข่ายผิดพลาด: {type(exc).__name__}")
         return False
-
+    except Exception as exc:
+        print(f"[Gmail API] ส่งไม่สำเร็จ: {type(exc).__name__}")
+        return False
 
 def should_send_alert(dev):
     if not CONFIG["ALERT"]["ENABLED"]:
@@ -2498,7 +2553,7 @@ def test_email():
     if success:
         return "✅ ส่งอีเมลสำเร็จ! เช็คกล่องขาเข้าของคุณได้เลยครับ (ถ้าไม่เจอ ดูที่จดหมายขยะด้วยนะ)"
     else:
-        return "❌ ส่งไม่สำเร็จ — ตรวจสอบค่า EMAIL_TO, EMAIL_FROM และ SMTP_PASS ใน Environment Variables ที่ Render"
+        return "❌ Gmail API ส่งไม่สำเร็จ — ตรวจสอบ Gmail OAuth credentials และสิทธิ์ gmail.send ใน Render Environment Group"
 # ==================================================
 # ระบบ OTA UPDATE — เริ่ม
 # ==================================================
