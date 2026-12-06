@@ -9,6 +9,8 @@ class RelayControlTests(unittest.TestCase):
     def setUp(self):
         self.client = main.app.test_client()
         self.original_commands = copy.deepcopy(main.relay_state)
+        self.original_command_queue = copy.deepcopy(main.relay_command_queue)
+        main.relay_command_queue = {device_id: [] for device_id in main.relay_state}
         self.original_before_request = {
             key: list(callbacks)
             for key, callbacks in main.app.before_request_funcs.items()
@@ -22,6 +24,8 @@ class RelayControlTests(unittest.TestCase):
     def tearDown(self):
         main.relay_state.clear()
         main.relay_state.update(self.original_commands)
+        main.relay_command_queue.clear()
+        main.relay_command_queue.update(self.original_command_queue)
         main.app.before_request_funcs.clear()
         main.app.before_request_funcs.update(self.original_before_request)
 
@@ -190,6 +194,40 @@ class RelayControlTests(unittest.TestCase):
         self.assertFalse(state["z2"])
         self.assertEqual(get.call_args.kwargs["params"]["device_id"], "eq.SAFE-001")
         self.assertEqual(get.call_args.kwargs["params"]["command_type"], "eq.relay_zone")
+
+    def test_pending_command_api_returns_one_zone_only(self):
+        rows = [
+            {"id": "cmd-z2", "command_payload": {"zone": "z2", "state": True}, "created_at": "2026-12-06T10:00:00Z"},
+            {"id": "cmd-z5", "command_payload": {"zone": "z5", "state": True}, "created_at": "2026-12-06T10:00:01Z"},
+        ]
+        response = type("Response", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: rows,
+        })()
+        with patch.object(main, "_db_enabled", return_value=True), \\
+             patch("main.requests.get", return_value=response) as get:
+            result = self.client.get("/api/command?device_id=SAFE-001")
+
+        self.assertEqual(result.status_code, 200)
+        body = result.get_json()
+        self.assertEqual(body["command"], {"id": "cmd-z2", "zone": "z2", "state": True})
+        self.assertNotIn("z1", body)
+        self.assertNotIn("z2", body)
+        self.assertEqual(get.call_args.kwargs["params"]["status"], "eq.pending")
+        self.assertEqual(get.call_args.kwargs["params"]["order"], "created_at.asc")
+
+    def test_memory_mode_command_queue_delivers_only_requested_zone(self):
+        self.login()
+        response = self.client.post(
+            "/api/command/set",
+            json={"device_id": "SAFE-001", "zone": "z4", "state": True},
+        )
+        self.assertEqual(response.status_code, 202)
+        command_response = self.client.get("/api/command?device_id=SAFE-001")
+        self.assertEqual(command_response.status_code, 200)
+        self.assertEqual(command_response.get_json()["command"]["zone"], "z4")
+        self.assertIs(command_response.get_json()["command"]["state"], True)
+        self.assertIsNone(self.client.get("/api/command?device_id=SAFE-001").get_json()["command"])
 
     def test_relay_command_is_acknowledged_only_after_matching_board_telemetry(self):
         pending = [
