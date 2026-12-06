@@ -1774,21 +1774,19 @@ void checkCloudCommand() {
     String payload = http.getString();
     StaticJsonDocument<512> doc;
     DeserializationError error = deserializeJson(doc, payload);
-    if (!error) {
-      bool apply = true;
-      if (doc.containsKey("cmd_hash")) {
-        String currentHash = doc["cmd_hash"].as<String>();
-        if (currentHash == lastCommandHash) apply = false;
-        else lastCommandHash = currentHash;
-      }
-      if (apply) {
-        for (int i = 0; i < 6; i++) {
-          String key = "z" + String(i + 1);
-          if (doc.containsKey(key)) {
-            bool targetState = doc[key];
-            pendingCmd[i] = targetState ? 1 : 0;      // ลูปหลักเป็นผู้ลงมือ (ผ่านการตรวจความปลอดภัย)
-          }
-        }
+    if (!error && doc["command"].is<JsonObject>()) {
+      JsonObject command = doc["command"].as<JsonObject>();
+      String commandId = command["id"] | "";
+      String zoneKey = command["zone"] | "";
+      if (commandId.length() && commandId != lastCommandHash &&
+          zoneKey.length() == 2 && zoneKey[0] == 'z' &&
+          zoneKey[1] >= '1' && zoneKey[1] <= '6' &&
+          command["state"].is<bool>()) {
+        const int zoneIndex = zoneKey[1] - '1';
+        pendingCmd[zoneIndex] = command["state"].as<bool>() ? 1 : 0;
+        lastCommandHash = commandId;
+        Serial.printf("[เว็บ] รับคำสั่งเดี่ยว %s → %s\n",
+          zoneKey.c_str(), command["state"].as<bool>() ? "ON" : "OFF");
       }
     }
     cloudResult(true, "command");
