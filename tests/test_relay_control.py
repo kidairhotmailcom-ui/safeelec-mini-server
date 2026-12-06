@@ -204,7 +204,7 @@ class RelayControlTests(unittest.TestCase):
             "raise_for_status": lambda self: None,
             "json": lambda self: rows,
         })()
-        with patch.object(main, "_db_enabled", return_value=True), \\
+        with patch.object(main, "_db_enabled", return_value=True), \
              patch("main.requests.get", return_value=response) as get:
             result = self.client.get("/api/command?device_id=SAFE-001")
 
