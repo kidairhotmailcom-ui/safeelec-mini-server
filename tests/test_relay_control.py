@@ -266,5 +266,17 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(patch_request.call_args.kwargs["params"]["id"], "eq.match")
         self.assertEqual(patch_request.call_args.kwargs["json"]["status"], "acknowledged")
 
+
+    def test_alert_worker_is_not_abandoned_during_interpreter_shutdown(self):
+        device = {"device_id": "SAFE-001", "alert_level": "offline"}
+        worker = type("Worker", (), {"start": lambda self: None})()
+        with patch.object(main, "should_send_alert", return_value=True), \
+             patch.object(main, "build_alert_message", return_value="alert"), \
+             patch.object(main.threading, "Thread", return_value=worker) as thread_factory:
+            main.trigger_alert(device)
+
+        self.assertFalse(thread_factory.call_args.kwargs["daemon"])
+        self.assertTrue(device["_alert_sending"])
+
 if __name__ == "__main__":
     unittest.main()
