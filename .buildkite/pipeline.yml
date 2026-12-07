@@ -44,3 +44,18 @@ steps:
       echo "PASS: MASTER and BACKUP compiled; binaries and SHA-256 manifest saved as Buildkite artifacts."
     timeout_in_minutes: 30
 
+  # Upload is a separate, OIDC-authenticated step. JARVIS verifies the exact Buildkite
+  # commit and stores the artifact privately; this step never authorizes or flashes a device.
+  - label: ":lock: Stage firmware in JARVIS Private Storage"
+    key: "jarvis-firmware-upload"
+    depends_on: "firmware-compile"
+    if: build.pull_request.id == null && build.branch == "main"
+    command: |
+      set -euo pipefail
+      set +x
+      mkdir -p "/tmp/safe-elec-firmware-build/shared"
+      buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
+      bash -n scripts/upload-firmware-to-jarvis.sh
+      bash scripts/upload-firmware-to-jarvis.sh
+    timeout_in_minutes: 10
+
