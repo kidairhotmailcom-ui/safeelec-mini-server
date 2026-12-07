@@ -17,6 +17,7 @@
 #include <Preferences.h>
 #include <ctype.h>
 #include <esp_system.h>
+#include <esp_random.h>
 #include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <WebServer.h>
