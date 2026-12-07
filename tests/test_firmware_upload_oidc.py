@@ -64,7 +64,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
 
     def test_production_stages_backup_before_master_and_master_test_excludes_backup(self):
         mode_start = UPLOAD.rfind('if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then')
-        production_start = UPLOAD.index('\\nelse\\n  upload_one BACKUP', mode_start)
+        production_start = UPLOAD.index('\nelse\n  upload_one BACKUP', mode_start)
         master_test = UPLOAD[mode_start:production_start]
         production = UPLOAD[production_start:]
         self.assertLess(production.index("upload_one BACKUP"), production.index("upload_one MAIN"))
