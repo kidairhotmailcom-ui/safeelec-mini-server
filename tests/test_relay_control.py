@@ -1,5 +1,6 @@
 import copy
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import main
@@ -10,6 +11,11 @@ class RelayControlTests(unittest.TestCase):
         self.client = main.app.test_client()
         self.original_commands = copy.deepcopy(main.relay_state)
         self.original_command_queue = copy.deepcopy(main.relay_command_queue)
+        self.original_device_tokens = copy.deepcopy(main.DEVICE_TOKENS)
+        main.DEVICE_TOKENS.update({
+            "SAFE-001": "test-token-master",
+            "SAFE-001-BAK": "test-token-backup",
+        })
         main.relay_command_queue = {device_id: [] for device_id in main.relay_state}
         self.original_before_request = {
             key: list(callbacks)
@@ -26,6 +32,8 @@ class RelayControlTests(unittest.TestCase):
         main.relay_state.update(self.original_commands)
         main.relay_command_queue.clear()
         main.relay_command_queue.update(self.original_command_queue)
+        main.DEVICE_TOKENS.clear()
+        main.DEVICE_TOKENS.update(self.original_device_tokens)
         main.app.before_request_funcs.clear()
         main.app.before_request_funcs.update(self.original_before_request)
 
@@ -148,6 +156,10 @@ class RelayControlTests(unittest.TestCase):
         self.assertNotIn("GPIO11", html)
         self.assertIn("zone-label-input", html)
         self.assertIn("บันทึกชื่อโซน", html)
+        self.assertIn("relayUiState", html)
+        self.assertIn("device.last_seen", html)
+        self.assertIn("รับคำสั่งเข้าคิวแล้ว", html)
+        self.assertNotIn("await load();", html)
 
     def test_missing_or_stale_telemetry_never_claims_a_confirmed_relay_state(self):
         device = copy.deepcopy(main.TEMPLATE)
@@ -213,7 +225,10 @@ class RelayControlTests(unittest.TestCase):
         })()
         with patch.object(main, "_db_enabled", return_value=True), \
              patch("main.requests.get", return_value=response) as get:
-            result = self.client.get("/api/command?device_id=SAFE-001")
+            result = self.client.get(
+                "/api/command?device_id=SAFE-001",
+                headers={"X-Device-Token": "test-token-master"},
+            )
 
         self.assertEqual(result.status_code, 200)
         body = result.get_json()
@@ -231,11 +246,17 @@ class RelayControlTests(unittest.TestCase):
             json={"device_id": "SAFE-001", "zone": "z4", "state": True},
         )
         self.assertEqual(response.status_code, 202)
-        command_response = self.client.get("/api/command?device_id=SAFE-001")
+        command_response = self.client.get(
+            "/api/command?device_id=SAFE-001",
+            headers={"X-Device-Token": "test-token-master"},
+        )
         self.assertEqual(command_response.status_code, 200)
         self.assertEqual(command_response.get_json()["command"]["zone"], "z4")
         self.assertIs(command_response.get_json()["command"]["state"], True)
-        self.assertIsNone(self.client.get("/api/command?device_id=SAFE-001").get_json()["command"])
+        self.assertIsNone(self.client.get(
+            "/api/command?device_id=SAFE-001",
+            headers={"X-Device-Token": "test-token-master"},
+        ).get_json()["command"])
 
     def test_relay_command_is_acknowledged_only_after_matching_board_telemetry(self):
         pending = [
@@ -266,6 +287,53 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(patch_request.call_args.kwargs["params"]["id"], "eq.match")
         self.assertEqual(patch_request.call_args.kwargs["json"]["status"], "acknowledged")
 
+
+    def test_command_poll_requires_matching_device_token(self):
+        with patch.object(main, "_safe_elec_token_valid", return_value=False):
+            missing = self.client.get("/api/command?device_id=SAFE-001")
+            wrong = self.client.get(
+                "/api/command?device_id=SAFE-001",
+                headers={"X-Device-Token": "test-token-backup"},
+            )
+        self.assertEqual(missing.status_code, 401)
+        self.assertEqual(wrong.status_code, 401)
+
+    def test_master_and_backup_command_queues_are_isolated(self):
+        main.relay_command_queue["SAFE-001"].append({
+            "id": "master-z1", "zone": "z1", "state": True,
+        })
+        main.relay_command_queue["SAFE-001-BAK"].append({
+            "id": "backup-z4", "zone": "z4", "state": True,
+        })
+        master = self.client.get(
+            "/api/command?device_id=SAFE-001",
+            headers={"X-Device-Token": "test-token-master"},
+        ).get_json()
+        backup = self.client.get(
+            "/api/command?device_id=SAFE-001-BAK",
+            headers={"X-Device-Token": "test-token-backup"},
+        ).get_json()
+        self.assertEqual(master["device_id"], "SAFE-001")
+        self.assertEqual(master["command"]["id"], "master-z1")
+        self.assertEqual(backup["device_id"], "SAFE-001-BAK")
+        self.assertEqual(backup["command"]["id"], "backup-z4")
+
+    def test_master_and_backup_firmware_use_same_authenticated_single_zone_protocol(self):
+        root = Path(__file__).resolve().parents[1]
+        firmware_paths = (
+            root / "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            root / "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        )
+        for path in firmware_paths:
+            source = path.read_text(encoding="utf-8")
+            self.assertIn("COMMAND_CHECK_INTERVAL = 750", source)
+            self.assertIn('http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN)', source)
+            self.assertIn('doc["device_id"]', source)
+            self.assertIn('command["id"]', source)
+            self.assertIn("pendingCommandId[zoneIndex]", source)
+            self.assertIn("lastQueuedCommandId[zoneIndex]", source)
+            self.assertIn("relayTelemetryForce = true", source)
+            self.assertNotIn("if (!IS_MAIN_DEVICE && !systemState.iAmInControl) return;", source)
 
     def test_alert_worker_is_not_abandoned_during_interpreter_shutdown(self):
         device = {"device_id": "SAFE-001", "alert_level": "offline"}
