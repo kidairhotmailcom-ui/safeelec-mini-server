@@ -68,7 +68,8 @@ checks = {
     "firmware_version": payload.get("firmware_version") == version,
     "sha256": payload.get("firmware_sha256") == expected_hash,
     "private_storage": payload.get("storage_private") is True,
-    "audit": payload.get("audit_logged") is True,\n    "no_device_flash": payload.get("no_device_flash") is True,
+    "audit": payload.get("audit_logged") is True,
+    "no_device_flash": payload.get("no_device_flash") is True,
 }
 failed = [key for key, passed in checks.items() if not passed]
 if failed:
