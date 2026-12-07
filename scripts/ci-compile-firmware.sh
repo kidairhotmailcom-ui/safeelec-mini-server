@@ -43,6 +43,7 @@ build_sketch() {
   local role="$1"
   local folder="$2"
   local role_define="$3"
+  local DEVICE_TOKEN WEB_USER WEB_PASS
   local sketch="$ROOT/firmware-source/$folder"
   local secrets="$sketch/secrets.h"
   local build_path="$BUILD_DIR/shared"
@@ -57,37 +58,43 @@ build_sketch() {
     CREATED_MAIN_SECRETS=1
     TOKEN_ENV_NAME="SAFE_ELEC_MASTER_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
+    WEB_USER="${SAFE_ELEC_MASTER_WEB_USER:-}"
+    WEB_PASS="${SAFE_ELEC_MASTER_WEB_PASS:-}"
   else
     CREATED_BACKUP_SECRETS=1
     TOKEN_ENV_NAME="SAFE_ELEC_BACKUP_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
+    WEB_USER="${SAFE_ELEC_BACKUP_WEB_USER:-}"
+    WEB_PASS="${SAFE_ELEC_BACKUP_WEB_PASS:-}"
   fi
   if [ -z "$DEVICE_TOKEN" ] || [ "${#DEVICE_TOKEN}" -lt 32 ]; then
     echo "Missing or invalid JARVIS Vault credential for $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
     exit 1
   fi
-  export DEVICE_TOKEN
+  if [ -z "$WEB_USER" ] || [ -z "$WEB_PASS" ] || [ "${#WEB_PASS}" -lt 32 ]; then
+    echo "Missing or invalid JARVIS Vault local web-admin credential for $role." >&2
+    exit 1
+  fi
+  export DEVICE_TOKEN WEB_USER WEB_PASS
 
   python3 - "$secrets" <<'PYSECRETS'
-import json, os, pathlib, secrets, sys
+import json, os, pathlib, sys
 required = {
     "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
+    "SAFE_ELEC_WEB_USER": os.environ.get("WEB_USER", ""),
+    "SAFE_ELEC_WEB_PASS": os.environ.get("WEB_PASS", ""),
 }
 missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
 if missing:
-    raise SystemExit("Missing JARVIS Vault firmware credential: " + ", ".join(missing))
-if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32:
-    raise SystemExit("Role-specific SAFE-ELEC device token must be at least 32 characters")
+    raise SystemExit("Missing JARVIS Vault firmware credentials: " + ", ".join(missing))
+if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(required["SAFE_ELEC_WEB_PASS"]) < 32:
+    raise SystemExit("SAFE-ELEC device and web-admin credentials must be at least 32 characters")
 lines = ["#pragma once"]
 for name, value in required.items():
     lines.append(f"#define {name} {json.dumps(value)}")
-# Local web administration is intentionally locked to a per-build random secret.
-# It is never injected from Buildkite secrets or printed to logs; management/OTA uses JARVIS.
-lines.append('#define SAFE_ELEC_WEB_USER "jarvis-device"')
-lines.append(f"#define SAFE_ELEC_WEB_PASS {json.dumps(secrets.token_urlsafe(48))}")
 # Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
 lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
-pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+pathlib.Path(sys.argv[1]).write_text("\\n".join(lines) + "\\n", encoding="utf-8")
 PYSECRETS
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
@@ -101,7 +108,7 @@ PYSECRETS
   rm -f "$secrets"
 }
 
-build_sketch MASTER SAFE-ELEC-MAIN true
-build_sketch BACKUP SAFE-ELEC-BACKUP false
+build_sketch MASTER SAFE-ELEC-MAIN true "$SAFE_ELEC_MASTER_DEVICE_TOKEN" "$SAFE_ELEC_MASTER_WEB_USER" "$SAFE_ELEC_MASTER_WEB_PASS"
+build_sketch BACKUP SAFE-ELEC_BACKUP false "$SAFE_ELEC_BACKUP_DEVICE_TOKEN" "$SAFE_ELEC_BACKUP_WEB_USER" "$SAFE_ELEC_BACKUP_WEB_PASS"
 
 echo "PASS: MASTER and BACKUP firmware sketches compiled independently."
