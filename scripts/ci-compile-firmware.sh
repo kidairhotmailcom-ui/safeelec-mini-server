@@ -164,6 +164,8 @@ build_sketch() {
   test -s "$binary"
   cp "$binary" "$ARTIFACT_DIR/"
   rm -f "$secrets"
+  # Intermediate object/ELF files also contain compiled credential material.
+  rm -rf "$build_path"
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=0
   else
