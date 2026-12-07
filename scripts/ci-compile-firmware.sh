@@ -51,25 +51,27 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
-  # Generate ephemeral role-scoped device tokens and web credentials.
-  # Customer Wi-Fi credentials are provisioned locally on each device, never in CI.
+  # Inject only the role-scoped device identity token. Local admin authentication
+  # reuses this protected per-device credential; customer Wi-Fi stays in device NVS.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
+    TOKEN_ENV_NAME="SAFE_ELEC_MASTER_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
   else
     CREATED_BACKUP_SECRETS=1
+    TOKEN_ENV_NAME="SAFE_ELEC_BACKUP_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
   fi
+  if [ -z "$DEVICE_TOKEN" ] || [ "${#DEVICE_TOKEN}" -lt 32 ]; then
+    echo "Missing or invalid protected Buildkite secret: $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
+    exit 1
+  fi
   export DEVICE_TOKEN
-  export SAFE_ELEC_WEB_USER="${SAFE_ELEC_WEB_USER:-}"
-  export SAFE_ELEC_WEB_PASS="${SAFE_ELEC_WEB_PASS:-}"
 
   python3 - "$secrets" <<'PYSECRETS'
-import json, os, pathlib, sys
+import json, os, pathlib, secrets, sys
 required = {
     "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
-    "SAFE_ELEC_WEB_USER": os.environ["SAFE_ELEC_WEB_USER"],
-    "SAFE_ELEC_WEB_PASS": os.environ["SAFE_ELEC_WEB_PASS"],
 }
 missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
 if missing:
@@ -79,6 +81,10 @@ if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32:
 lines = ["#pragma once"]
 for name, value in required.items():
     lines.append(f"#define {name} {json.dumps(value)}")
+# Local web administration is intentionally locked to a per-build random secret.
+# It is never injected from Buildkite secrets or printed to logs; management/OTA uses JARVIS.
+lines.append('#define SAFE_ELEC_WEB_USER "jarvis-device"')
+lines.append(f"#define SAFE_ELEC_WEB_PASS {json.dumps(secrets.token_urlsafe(48))}")
 # Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
 lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
 pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
