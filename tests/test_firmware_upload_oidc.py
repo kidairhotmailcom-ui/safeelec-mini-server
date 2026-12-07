@@ -4,6 +4,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PIPELINE = (ROOT / ".buildkite" / "pipeline.yml").read_text(encoding="utf-8")
+COMPILE = (ROOT / "scripts" / "ci-compile-firmware.sh").read_text(encoding="utf-8")
 UPLOAD = (ROOT / "scripts" / "upload-firmware-to-jarvis.sh").read_text(encoding="utf-8")
 
 
@@ -14,18 +15,33 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('Authorization: Bearer ${oidc_token}', UPLOAD)
         self.assertNotIn("JARVIS_BUILDKITE_OIDC_TOKEN", UPLOAD)
 
-    def test_buildkite_does_not_store_owner_or_device_tokens_as_secrets(self):
-        self.assertNotIn("OWNER_ACCESS_TOKEN", PIPELINE)
-        self.assertNotIn("secrets:", PIPELINE)
-        self.assertIn("ci-credentials", PIPELINE)
-        self.assertIn("master_web_password", PIPELINE)
-        self.assertIn("backup_web_password", PIPELINE)
-        self.assertNotIn("SAFE_ELEC_WIFI_SSID", PIPELINE)
-        self.assertNotIn("SAFE_ELEC_WIFI_PASS", PIPELINE)
+    def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
+        self.assertIn("buildkite-agent oidc request-token", COMPILE)
+        self.assertIn("/firmware/ci-credentials", COMPILE)
+        self.assertIn("credential_authority", COMPILE)
+        self.assertIn("jarvis_vault", COMPILE)
+        self.assertIn("BUILDKITE_PULL_REQUEST", COMPILE)
+        self.assertIn("PR_ONLY_", COMPILE)
+        self.assertNotIn("SAFE_ELEC_MASTER_DEVICE_TOKEN", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_BACKUP_DEVICE_TOKEN", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_MASTER_WEB_USER", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_BACKUP_WEB_USER", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_WIFI_SSID", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_WIFI_PASS", COMPILE + PIPELINE)
+        self.assertNotIn("OWNER_ACCESS_TOKEN", COMPILE + UPLOAD + PIPELINE)
 
-    def test_backup_is_staged_before_master(self):
+    def test_buildkite_has_separate_validation_compile_and_stage_steps(self):
+        self.assertIn('key: "python-validation"', PIPELINE)
+        self.assertIn('key: "firmware-compile-pr"', PIPELINE)
+        self.assertIn('key: "firmware-compile"', PIPELINE)
+        self.assertIn('key: "jarvis-firmware-upload"', PIPELINE)
+        self.assertIn("sha256sum", PIPELINE)
+        self.assertNotIn("secrets:", PIPELINE)
+
+    def test_backup_is_staged_before_master_and_never_flashed_by_ci(self):
         self.assertLess(UPLOAD.index("upload_one BACKUP"), UPLOAD.index("upload_one MAIN"))
         self.assertIn("/firmware/ci-upload", UPLOAD)
+        self.assertIn("no_device_flash", UPLOAD)
 
 
 if __name__ == "__main__":
