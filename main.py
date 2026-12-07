@@ -707,7 +707,7 @@ def trigger_alert(dev):
             target=_send_alert_channels,
             args=(dev, subject, message),
             name=f"safeelec-alert-{dev['device_id']}",
-            daemon=True,
+            daemon=False,
         ).start()
     except Exception:
         dev["_alert_sending"] = False
