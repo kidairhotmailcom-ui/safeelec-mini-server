@@ -51,8 +51,8 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
-  # Generate ephemeral, role-scoped secrets from protected Buildkite environment.
-  # Never use the committed example placeholders for a deployable firmware build.
+  # Generate ephemeral role-scoped device tokens and web credentials.
+  # Customer Wi-Fi credentials are provisioned locally on each device, never in CI.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
     DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
@@ -61,8 +61,6 @@ build_sketch() {
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
   fi
   export DEVICE_TOKEN
-  export SAFE_ELEC_WIFI_SSID="${SAFE_ELEC_WIFI_SSID:-}"
-  export SAFE_ELEC_WIFI_PASS="${SAFE_ELEC_WIFI_PASS:-}"
   export SAFE_ELEC_WEB_USER="${SAFE_ELEC_WEB_USER:-}"
   export SAFE_ELEC_WEB_PASS="${SAFE_ELEC_WEB_PASS:-}"
 
@@ -70,8 +68,6 @@ build_sketch() {
 import json, os, pathlib, sys
 required = {
     "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
-    "SAFE_ELEC_WIFI_SSID": os.environ["SAFE_ELEC_WIFI_SSID"],
-    "SAFE_ELEC_WIFI_PASS": os.environ["SAFE_ELEC_WIFI_PASS"],
     "SAFE_ELEC_WEB_USER": os.environ["SAFE_ELEC_WEB_USER"],
     "SAFE_ELEC_WEB_PASS": os.environ["SAFE_ELEC_WEB_PASS"],
 }
