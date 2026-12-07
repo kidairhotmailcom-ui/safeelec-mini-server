@@ -65,16 +65,17 @@ def _safe_elec_device_record(device_key):
     if not _db_enabled() or not _safe_elec_project_id(): return None
     try:
         res=requests.get(f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",headers=_db_headers(),
-          params={"device_id":f"eq.{device_key}","is_active":"eq.true","select":"device_id,token_hash,is_active","limit":"1"},timeout=8)
+          params={"device_id":f"eq.{device_key}","is_active":"eq.true","select":"device_id,token_hash,previous_token_hash,is_active","limit":"1"},timeout=8)
         res.raise_for_status(); rows=res.json(); return rows[0] if rows else None
     except Exception as exc:
         print(f"[SAFE_ELEC] credential lookup failed: {type(exc).__name__}"); return None
 
 def _safe_elec_token_valid(device_key, token):
     record=_safe_elec_device_record(device_key)
-    if not record or not record.get("token_hash"): return False
+    if not record or not record.get("is_active"): return False
     digest=hashlib.sha256(token.encode("utf-8")).hexdigest()
-    return hmac.compare_digest(digest,record["token_hash"])
+    accepted_hashes=(record.get("token_hash"),record.get("previous_token_hash"))
+    return any(value and hmac.compare_digest(digest,value) for value in accepted_hashes)
 
 def sync_safe_elec_device_registry(timeout=8):
     global _safe_elec_registry_last_sync
