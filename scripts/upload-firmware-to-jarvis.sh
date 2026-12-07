@@ -40,10 +40,7 @@ upload_one() {
   local test_mode="${5:-false}"
   local version
   local oidc_token
-  local -a extra_headers=()
-  if [[ "$test_mode" == "true" ]]; then
-    extra_headers+=(--header "X-Firmware-Test-Mode: master-only")
-  fi
+  local -a curl_args=()
 
   if [[ ! -s "$binary" ]]; then
     echo "ERROR: compiled firmware binary missing or empty: $binary" >&2
@@ -72,19 +69,24 @@ PY
     exit 1
   fi
   echo "Uploading $role firmware ($version, $(wc -c < "$binary") bytes) to JARVIS..."
-  curl --fail --silent --show-error \
-    --connect-timeout 15 --max-time 180 \
-    --request POST \
-    --header "Authorization: Bearer ${oidc_token}" \
-    --header "Content-Type: application/octet-stream" \
-    --header "X-Firmware-Version: $version" \
-    --header "X-Firmware-Device-Id: $device_id" \
-    --header "X-Firmware-Device-Role: $role" \
-    --header "X-Buildkite-Build-Number: ${BUILDKITE_BUILD_NUMBER:-unknown}" \
-    --header "X-Source-Commit: ${BUILDKITE_COMMIT}" \
-    "${extra_headers[@]}" \
-    --data-binary "@$binary" \
-    "$UPLOAD_URL" > "$response_file"
+  curl_args=(
+    --fail --silent --show-error
+    --connect-timeout 15 --max-time 180
+    --request POST
+    --header "Authorization: Bearer ${oidc_token}"
+    --header "Content-Type: application/octet-stream"
+    --header "X-Firmware-Version: $version"
+    --header "X-Firmware-Device-Id: $device_id"
+    --header "X-Firmware-Device-Role: $role"
+    --header "X-Buildkite-Build-Number: ${BUILDKITE_BUILD_NUMBER:-unknown}"
+    --header "X-Source-Commit: ${BUILDKITE_COMMIT}"
+    --data-binary "@$binary"
+    "$UPLOAD_URL"
+  )
+  if [[ "$test_mode" == "true" ]]; then
+    curl_args+=(--header "X-Firmware-Test-Mode: master-only")
+  fi
+  curl "${curl_args[@]}" > "$response_file"
   unset oidc_token
 
   python3 - "$response_file" "$role" "$device_id" "$version" "$binary" <<'PY'
