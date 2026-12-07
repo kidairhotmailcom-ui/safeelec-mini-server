@@ -51,8 +51,8 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
-  # Generate ephemeral role-scoped device tokens and web credentials.
-  # Customer Wi-Fi credentials are provisioned locally on each device, never in CI.
+  # Inject only the role-scoped device identity token. Local admin authentication
+  # reuses this protected per-device credential; customer Wi-Fi stays in device NVS.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
     DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
@@ -61,15 +61,11 @@ build_sketch() {
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
   fi
   export DEVICE_TOKEN
-  export SAFE_ELEC_WEB_USER="${SAFE_ELEC_WEB_USER:-}"
-  export SAFE_ELEC_WEB_PASS="${SAFE_ELEC_WEB_PASS:-}"
 
   python3 - "$secrets" <<'PYSECRETS'
 import json, os, pathlib, sys
 required = {
     "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
-    "SAFE_ELEC_WEB_USER": os.environ["SAFE_ELEC_WEB_USER"],
-    "SAFE_ELEC_WEB_PASS": os.environ["SAFE_ELEC_WEB_PASS"],
 }
 missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
 if missing:
