@@ -55,10 +55,16 @@ build_sketch() {
   # reuses this protected per-device credential; customer Wi-Fi stays in device NVS.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
+    TOKEN_ENV_NAME="SAFE_ELEC_MASTER_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
   else
     CREATED_BACKUP_SECRETS=1
+    TOKEN_ENV_NAME="SAFE_ELEC_BACKUP_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
+  fi
+  if [ -z "$DEVICE_TOKEN" ] || [ "${#DEVICE_TOKEN}" -lt 32 ]; then
+    echo "Missing or invalid protected Buildkite secret: $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
+    exit 1
   fi
   export DEVICE_TOKEN
 
