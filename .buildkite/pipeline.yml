@@ -44,17 +44,3 @@ steps:
       echo "PASS: MASTER and BACKUP compiled; binaries and SHA-256 manifest saved as Buildkite artifacts."
     timeout_in_minutes: 30
 
-  # JARVIS verifies Buildkite OIDC, BACKUP-first order, SHA-256, private storage and audit records.
-  - label: ":cloud: Stage BACKUP then MASTER in JARVIS Private Storage"
-    key: "jarvis-firmware-upload"
-    depends_on: "firmware-compile"
-    if: build.pull_request.id == null && build.branch == "main"
-    command: |
-      set -euo pipefail
-      set +x
-      mkdir -p "/tmp/safe-elec-firmware-build/shared"
-      buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
-      bash -n scripts/upload-firmware-to-jarvis.sh
-      bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: BACKUP and MASTER artifacts staged in JARVIS Private Storage; no device was flashed."
-    timeout_in_minutes: 10

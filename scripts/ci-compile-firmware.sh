@@ -66,23 +66,7 @@ elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
     exit 1
   fi
   unset OIDC_TOKEN
-  python3 - "$CREDENTIALS_FILE" <<'PYVALIDATE'
-import json, pathlib, sys
-data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert data.get("ok") is True, "JARVIS did not approve credential delivery"
-assert data.get("credential_authority") == "jarvis_vault", "device credential authority mismatch"
-assert data.get("web_credential_authority") == "jarvis_vault", "web credential authority mismatch"
-for key in ("master_device_token", "backup_device_token",
-            "master_web_user", "master_web_password",
-            "backup_web_user", "backup_web_password"):
-    value = data.get(key)
-    if not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_"):
-        raise SystemExit("JARVIS Vault response is missing a required credential field")
-for key in ("master_device_token", "backup_device_token",
-            "master_web_password", "backup_web_password"):
-    if len(data[key]) < 32:
-        raise SystemExit("JARVIS Vault returned a credential below the required strength")
-PYVALIDATE
+  python3 "$ROOT/scripts/validate-jarvis-firmware-credentials.py" "$CREDENTIALS_FILE"
 else
   echo "Refusing firmware compilation outside a Buildkite PR validation or trusted main build." >&2
   exit 1
@@ -115,6 +99,7 @@ if mode == "pr":
         "SAFE_ELEC_DEVICE_TOKEN": ("PR_ONLY_" + suffix + "_device_token_").ljust(48, "x"),
         "SAFE_ELEC_WEB_USER": "pr-validation",
         "SAFE_ELEC_WEB_PASS": ("PR_ONLY_" + suffix + "_web_password_").ljust(48, "y"),
+        "SAFE_ELEC_SETUP_AP_PASSWORD": ("PR_ONLY_" + suffix + "_setup_ap_").ljust(32, "z"),
     }
 else:
     data = json.loads(pathlib.Path(credentials_path).read_text(encoding="utf-8"))
@@ -123,11 +108,12 @@ else:
         "SAFE_ELEC_DEVICE_TOKEN": data[prefix + "_device_token"],
         "SAFE_ELEC_WEB_USER": data[prefix + "_web_user"],
         "SAFE_ELEC_WEB_PASS": data[prefix + "_web_password"],
+        "SAFE_ELEC_SETUP_AP_PASSWORD": data[prefix + "_setup_ap_password"],
     }
 if any(not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_")
        for value in values.values()):
     raise SystemExit("JARVIS Vault returned incomplete compile credentials")
-if len(values["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(values["SAFE_ELEC_WEB_PASS"]) < 32:
+if len(values["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(values["SAFE_ELEC_WEB_PASS"]) < 32 or len(values["SAFE_ELEC_SETUP_AP_PASSWORD"]) < 24:
     raise SystemExit("JARVIS compile credentials do not meet minimum strength")
 lines = ["#pragma once"]
 for name, value in values.items():

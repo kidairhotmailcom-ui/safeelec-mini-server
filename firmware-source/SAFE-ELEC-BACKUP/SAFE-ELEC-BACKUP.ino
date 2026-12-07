@@ -33,6 +33,9 @@
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
 #include "secrets.h"
+#ifndef SAFE_ELEC_SETUP_AP_PASSWORD
+#define SAFE_ELEC_SETUP_AP_PASSWORD ""
+#endif
 
 // ==============================================================
 // ตัวเลือกนโยบาย (ยังรอการยืนยันจากเจ้าของระบบ — ค่าตั้งต้นคือพฤติกรรมเดิม/ปลอดภัยไว้ก่อน)
@@ -339,16 +342,62 @@ String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
 void startWifiProvisioningAP(){
- if(provisioningApActive)return;WiFi.mode(WIFI_AP_STA);String mac=WiFi.macAddress(),suffix;
- for(int i=0;i<(int)mac.length();i++)if(isxdigit((unsigned char)mac[i]))suffix+=(char)toupper((unsigned char)mac[i]);
- if(suffix.length()>6)suffix=suffix.substring(suffix.length()-6);setupApSsid="SAFE-ELEC-SETUP-"+suffix;
- if(setupApPass.length()<12){char key[13];snprintf(key,sizeof(key),"%04X%04X%04X",(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF));setupApPass=String(key);if(wifiPreferences.begin("safewifi",false)){wifiPreferences.putString("apkey",setupApPass);wifiPreferences.end();}}
- provisioningApActive=WiFi.softAP(setupApSsid.c_str(),setupApPass.c_str());
- if(provisioningApActive){Serial.println("[WiFi-SETUP] Protected AP ready");Serial.printf("[WiFi-SETUP] SSID: %s\n",setupApSsid.c_str());Serial.printf("[WiFi-SETUP] Password: %s\n",setupApPass.c_str());Serial.println("[WiFi-SETUP] Join AP and open http://192.168.4.1/wifi");u8g2.clearBuffer();u8g2.setFont(u8g2_font_5x8_tr);u8g2.drawStr(0,8,"SAFE-ELEC WIFI SETUP");u8g2.drawStr(0,18,setupApSsid.c_str());u8g2.drawStr(0,30,"PASS:");u8g2.drawStr(0,40,setupApPass.c_str());u8g2.drawStr(0,54,"OPEN 192.168.4.1/wifi");u8g2.sendBuffer();}else Serial.println("[WiFi-SETUP] ERROR: AP start failed");
+  if (provisioningApActive) return;
+  WiFi.mode(WIFI_AP_STA);
+  setupApSsid = String("SAFE-ELEC-SETUP-") + String(DEVICE_ID);
+  setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);
+  if (setupApPass.length() < 24) {
+    Serial.println("[WiFi-SETUP] ERROR: device setup credential is not provisioned");
+    return;
+  }
+  if (!wifiPreferences.begin("safewifi", false)) {
+    Serial.println("[WiFi-SETUP] ERROR: secure NVS unavailable");
+    return;
+  }
+  const String savedSetupPass = wifiPreferences.getString("apkey", "");
+  if (savedSetupPass != setupApPass && wifiPreferences.putString("apkey", setupApPass) == 0) {
+    wifiPreferences.end();
+    Serial.println("[WiFi-SETUP] ERROR: setup credential could not be persisted to NVS");
+    return;
+  }
+  wifiPreferences.end();
+  provisioningApActive = WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str());
+  if (provisioningApActive) {
+    Serial.println("[WiFi-SETUP] Protected device-specific setup AP ready");
+    Serial.println("[WiFi-SETUP] Use the customer setup label; credentials are never printed or shown on OLED");
+    Serial.println("[WiFi-SETUP] Open http://192.168.4.1/wifi");
+    u8g2.clearBuffer();
+    u8g2.setFont(u8g2_font_5x8_tr);
+    u8g2.drawStr(0, 8, "SAFE-ELEC WIFI SETUP");
+    u8g2.drawStr(0, 22, "USE DEVICE LABEL");
+    u8g2.drawStr(0, 38, "OPEN 192.168.4.1/wifi");
+    u8g2.sendBuffer();
+  } else {
+    Serial.println("[WiFi-SETUP] ERROR: AP start failed");
+  }
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
 void handleWifiSetupPage(){if(!authorizeWifiSetup())return;String h="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='font-family:sans-serif;max-width:520px;margin:30px auto;padding:16px'><h2>SAFE-ELEC Wi-Fi setup</h2><p>Credentials stay on this device and are not sent to the server.</p><form method='POST' action='/wifi'><label>Wi-Fi SSID</label><br><input name='ssid' maxlength='32' required style='width:100%;padding:10px' ><br><br><label>Wi-Fi password</label><br><input name='pass' type='password' maxlength='63' style='width:100%;padding:10px'><br><small>Leave blank only for an open network.</small><br><br><button type='submit'>Save and connect</button></form></body></html>";server.send(200,"text/html; charset=utf-8",h);}
-void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait 30 seconds.</h3>");WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());}
+bool wifiSetupConnectPending = false;
+unsigned long wifiSetupConnectStartedAt = 0;
+void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());wifiSetupConnectPending=true;wifiSetupConnectStartedAt=millis();server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait up to 45 seconds. Setup access stays available until connection succeeds.</h3>");}
+void wifiProvisioningTick(){
+  if(!wifiSetupConnectPending)return;
+  if(WiFi.status()==WL_CONNECTED && WiFi.localIP()!=IPAddress(0,0,0,0)){
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    provisioningApActive=false;
+    wifiSetupConnectPending=false;
+    Serial.printf("[WiFi-SETUP] Router connected; setup AP closed; DHCP IP: %s\n",WiFi.localIP().toString().c_str());
+    return;
+  }
+  if(millis()-wifiSetupConnectStartedAt>=45000UL){
+    WiFi.disconnect(false,false);
+    WiFi.mode(WIFI_AP);
+    wifiSetupConnectPending=false;
+    Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
+  }
+}
 void connectProvisionedWiFi(){WiFi.persistent(false);WiFi.setAutoReconnect(true);loadWifiCredentials();if(!wifiCredentialsLoaded){Serial.println("[WiFi] No local site credentials; provisioning required");startWifiProvisioningAP();return;}WiFi.mode(WIFI_STA);Serial.println("[WiFi] Connecting with device-local credentials");WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());for(int i=0;i<40;i++){if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0))break;delay(500);}if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0)){Serial.printf("[WiFi] Connected; DHCP IP: %s\n",WiFi.localIP().toString().c_str());syncTimeFromNTP();}else{Serial.println("[WiFi] Site network unavailable; starting protected setup AP");startWifiProvisioningAP();}}
 
 
@@ -2161,6 +2210,7 @@ void loop() {
   ntpTick();
   monitorSystem();
   server.handleClient();
+  wifiProvisioningTick();
   readButtons();
   applyPendingCommands();
   checkTimerSchedule();
