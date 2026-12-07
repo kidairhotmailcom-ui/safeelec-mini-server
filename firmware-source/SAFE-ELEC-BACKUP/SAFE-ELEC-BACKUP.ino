@@ -335,11 +335,11 @@ String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
 void startWifiProvisioningAP(){
- if(provisioningApActive)return;String mac=WiFi.macAddress(),suffix;
+ if(provisioningApActive)return;WiFi.mode(WIFI_AP_STA);String mac=WiFi.macAddress(),suffix;
  for(int i=0;i<(int)mac.length();i++)if(isxdigit((unsigned char)mac[i]))suffix+=(char)toupper((unsigned char)mac[i]);
  if(suffix.length()>6)suffix=suffix.substring(suffix.length()-6);setupApSsid="SAFE-ELEC-SETUP-"+suffix;
  if(setupApPass.length()<12){char key[13];snprintf(key,sizeof(key),"%04X%04X%04X",(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF));setupApPass=String(key);if(wifiPreferences.begin("safewifi",false)){wifiPreferences.putString("apkey",setupApPass);wifiPreferences.end();}}
- WiFi.mode(WIFI_AP_STA);provisioningApActive=WiFi.softAP(setupApSsid.c_str(),setupApPass.c_str());
+ provisioningApActive=WiFi.softAP(setupApSsid.c_str(),setupApPass.c_str());
  if(provisioningApActive){Serial.println("[WiFi-SETUP] Protected AP ready");Serial.printf("[WiFi-SETUP] SSID: %s\n",setupApSsid.c_str());Serial.printf("[WiFi-SETUP] Password: %s\n",setupApPass.c_str());Serial.println("[WiFi-SETUP] Join AP and open http://192.168.4.1/wifi");u8g2.clearBuffer();u8g2.setFont(u8g2_font_5x8_tr);u8g2.drawStr(0,8,"SAFE-ELEC WIFI SETUP");u8g2.drawStr(0,18,setupApSsid.c_str());u8g2.drawStr(0,30,"PASS:");u8g2.drawStr(0,40,setupApPass.c_str());u8g2.drawStr(0,54,"OPEN 192.168.4.1/wifi");u8g2.sendBuffer();}else Serial.println("[WiFi-SETUP] ERROR: AP start failed");
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
