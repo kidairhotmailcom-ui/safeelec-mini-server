@@ -34,8 +34,9 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
     def test_build_injects_setup_credentials_from_jarvis_and_does_not_stage_private_storage(self):
         script = (ROOT / "scripts/ci-compile-firmware.sh").read_text(encoding="utf-8")
         pipeline = (ROOT / ".buildkite/pipeline.yml").read_text(encoding="utf-8")
-        self.assertIn("master_setup_ap_password", script)
-        self.assertIn("backup_setup_ap_password", script)
+        validator = (ROOT / "scripts/validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
+        self.assertIn("master_setup_ap_password", validator)
+        self.assertIn("backup_setup_ap_password", validator)
         self.assertIn("SAFE_ELEC_SETUP_AP_PASSWORD", script)
         self.assertNotIn("Stage BACKUP then MASTER in JARVIS Private Storage", pipeline)
         self.assertNotIn("scripts/upload-firmware-to-jarvis.sh", pipeline)
