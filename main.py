@@ -18,6 +18,7 @@ import json
 import hmac
 import hashlib
 import math
+import re
 import time
 import threading
 from functools import wraps
@@ -26,12 +27,7 @@ from functools import wraps
 # SAFE-ELEC DEVICE AUTHENTICATION
 # ==============================
 
-DEVICE_TOKENS = json.loads(
-    os.environ.get("DEVICE_TOKENS_JSON", "{}")
-)
-
-# Dedicated read-only integration credential for PETCHNAKA JARVIS CORE.
-# Keep this separate from ESP32 DEVICE_TOKENS_JSON.
+# JARVIS is the sole credential authority. SAFE-ELEC stores only JARVIS-synchronized hashes.
 JARVIS_INTEGRATION_TOKEN = os.environ.get("JARVIS_INTEGRATION_TOKEN", "").strip()
 JARVIS_CORE_API_URL = os.environ.get("JARVIS_CORE_API_URL", "https://petchnikka-jarvis-core.onrender.com").strip().rstrip("/")
 
@@ -311,14 +307,11 @@ def device_api_required(fn):
         )
 
         token = request.headers.get("X-Device-Token", "")
-        expected = DEVICE_TOKENS.get(device_id)
 
         if not device_id or not token:
             return jsonify({"ok": False, "error": "UNKNOWN_DEVICE"}), 401
 
-        env_token_valid = bool(expected and hmac.compare_digest(token, expected))
-        db_token_valid = False if env_token_valid else _safe_elec_token_valid(device_id, token)
-        if not (env_token_valid or db_token_valid):
+        if not _safe_elec_token_valid(device_id, token):
             return jsonify({"ok": False, "error": "INVALID_DEVICE_TOKEN"}), 401
 
         return fn(*args, **kwargs)
@@ -1100,8 +1093,12 @@ def check_login():
     if request.path == "/api/device/command" and request.method == "GET":
         return
 
-    # JARVIS has its own token-protected read-only integration endpoint.
-    if request.path in ("/api/jarvis/v1/health", "/api/jarvis/v1/auto-iot/health") and request.method == "GET":
+    # JARVIS integration routes are authenticated by jarvis_api_required.
+    if request.path in (
+        "/api/jarvis/v1/health",
+        "/api/jarvis/v1/auto-iot/health",
+        "/api/jarvis/v1/device-credentials/sync",
+    ):
         return
 
     # Device-token protected OTA bridge routes; authentication is enforced by device_api_required.
@@ -1147,6 +1144,81 @@ def jarvis_api_required(fn):
             return jsonify({"ok": False, "error": "UNAUTHORIZED"}), 401
         return fn(*args, **kwargs)
     return wrapper
+
+
+def validate_jarvis_credential_sync_payload(data):
+    device_id = str((data or {}).get("device_id") or "").strip()
+    token_hash = str((data or {}).get("token_hash") or "").strip().lower()
+    previous_hash = (data or {}).get("previous_token_hash")
+    is_active = (data or {}).get("is_active")
+    if device_id not in ("SAFE-001", "SAFE-001-BAK"):
+        return None, "INVALID_SAFE_ELEC_DEVICE"
+    if not re.fullmatch(r"[0-9a-f]{64}", token_hash):
+        return None, "INVALID_DEVICE_TOKEN_HASH"
+    if previous_hash is not None:
+        previous_hash = str(previous_hash).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", previous_hash):
+            return None, "INVALID_PREVIOUS_DEVICE_TOKEN_HASH"
+    if not isinstance(is_active, bool):
+        return None, "INVALID_DEVICE_CREDENTIAL_STATUS"
+    return {
+        "device_id": device_id,
+        "token_hash": token_hash,
+        "previous_token_hash": previous_hash,
+        "is_active": is_active,
+    }, None
+
+
+@app.route("/api/jarvis/v1/device-credentials/sync", methods=["POST"])
+@jarvis_api_required
+def jarvis_sync_device_credentials():
+    payload, error = validate_jarvis_credential_sync_payload(request.get_json(silent=True) or {})
+    if error:
+        return jsonify({"ok": False, "error": error}), 400
+    if not _db_enabled():
+        return jsonify({"ok": False, "error": "SAFE_ELEC_DATABASE_NOT_CONFIGURED"}), 503
+    if not _safe_elec_project_id():
+        return jsonify({"ok": False, "error": "SAFE_ELEC_PROJECT_NOT_ACTIVE"}), 503
+
+    expected_site_type = "main" if payload["device_id"] == "SAFE-001" else "backup"
+    try:
+        registry = requests.get(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_devices",
+            headers=_db_headers(),
+            params={"device_id": f"eq.{payload['device_id']}", "select": "device_id,site_type", "limit": "1"},
+            timeout=8,
+        )
+        registry.raise_for_status()
+        rows = registry.json()
+        if not rows or rows[0].get("site_type") != expected_site_type:
+            return jsonify({"ok": False, "error": "SAFE_ELEC_DEVICE_REGISTRY_MISMATCH"}), 409
+
+        response = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",
+            headers={**_db_headers(), "Prefer": "return=representation"},
+            params={"device_id": f"eq.{payload['device_id']}"},
+            json={
+                "token_hash": payload["token_hash"],
+                "previous_token_hash": payload["previous_token_hash"],
+                "is_active": payload["is_active"],
+                "rotated_at": _now_bangkok().isoformat(),
+                "updated_at": _now_bangkok().isoformat(),
+            },
+            timeout=8,
+        )
+        response.raise_for_status()
+        updated = response.json()
+        if not updated:
+            return jsonify({"ok": False, "error": "SAFE_ELEC_DEVICE_CREDENTIAL_NOT_FOUND"}), 404
+        return jsonify({
+            "ok": True,
+            "device_id": payload["device_id"],
+            "credential_hash_synced": True,
+            "credential_authority": "jarvis_vault",
+        }), 200
+    except requests.RequestException as exc:
+        print(f"[SAFE_ELEC] JARVIS credential hash sync failed: {type(exc).__name__}")
+        return jsonify({"ok": False, "error": "SAFE_ELEC_CREDENTIAL_SYNC_FAILED"}), 503
 
 
 @app.route("/api/jarvis/v1/health", methods=["GET"])
