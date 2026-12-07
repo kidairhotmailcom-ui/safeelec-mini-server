@@ -1089,8 +1089,8 @@ def check_login():
     if request.path == "/api/data" and request.method == "POST":
         return
 
-    # ESP32 ดึงการตั้งค่าและสถานะคำสั่งแบบอ่านอย่างเดียว
-    # firmware ปัจจุบันยังไม่ได้แนบ X-Device-Token ใน GET ทั้งสอง endpoint
+    # ESP32 GET command/config routes bypass browser login; device commands
+    # still require the per-device X-Device-Token decorator on the route.
     if request.path in ["/api/config", "/api/command"] and request.method == "GET":
         return
 
@@ -1588,7 +1588,7 @@ def get_devices():
         dashboard_devices = visible_devices
     else:
         customer_fields = {
-            "device_id", "site_name", "province", "customer_id", "is_online",
+            "device_id", "site_name", "province", "customer_id", "is_online", "last_seen",
             "status_summary", "last_updated", "telemetry_status", "telemetry_age_seconds",
             "role", "backup_active", "partner_online", "fault_list", "sensors",
             "relay_state", "relay_command_state", "current_temp", "humidity",
@@ -1997,6 +1997,22 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
 let all = [];
 let currentView = 'mini';
 let zoneLabelsByCustomer = {};
+const relayUiState = Object.create(null);
+function relayUiKey(deviceId, zone){ return String(deviceId) + ':' + String(zone); }
+function syncRelayUiFromTelemetry(){
+  for (const device of all) {
+    for (let i=1;i<=6;i++) {
+      const zone='z'+i, entry=relayUiState[relayUiKey(device.device_id,zone)];
+      if (!entry || entry.status !== 'pending') continue;
+      const observedAt=Date.parse(device.last_seen || '');
+      if (device.is_online === true && Number.isFinite(observedAt) &&
+          observedAt >= entry.sentAt && device.relay_state?.[zone] === entry.state) {
+        entry.status='confirmed';
+        entry.message='บอร์ดยืนยัน '+(entry.state?'ON':'OFF')+' แล้ว';
+      }
+    }
+  }
+}
 const CONFIG_SITE_TYPES = """ + json.dumps(CONFIG["SITE_TYPES"], ensure_ascii=False) + """;
 const IS_ADMIN = """ + ("true" if is_admin else "false") + """;
 
@@ -2127,6 +2143,7 @@ function matchDevice(d, kw){
   return searchParts.join(' ').toLocaleLowerCase().includes(kw);
 }
 function applyFilterAndRender(){
+  syncRelayUiFromTelemetry();
   const search = document.getElementById('q');
   const kw = (search ? search.value : '').trim().toLowerCase();
   if (!Array.isArray(all)) all = [];
@@ -2161,12 +2178,14 @@ function render(list){
             ${[1,2,3,4,5,6].map(i=>{
               const zone='z'+i; const actual=d.relay_state?.[zone];
               const desired=d.relay_command_state?.[zone];
+              const relayUi=relayUiState[relayUiKey(d.device_id,zone)];
+              const relayMessage=relayUi?.message || 'รอการยืนยันสถานะจากบอร์ด';
               const label=actual===true?'ON':actual===false?'OFF':'รอข้อมูล';
               const command=desired===true?'ON':desired===false?'OFF':'รอข้อมูล';
               const zoneName=zoneLabelsByCustomer[d.customer_id]?.[zone]||'';
               return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+'</b><br><input class="zone-label-input" data-zone="'+zone+'" maxlength="80" placeholder="ลูกค้ากรอกชื่อโซน" value="'+escapeHtml(zoneName)+'"><button class="save-zone-label" type="button" data-zone="'+zone+'">บันทึกชื่อโซน</button><br><small>ชื่อโซน: '+escapeHtml(zoneName||'ยังไม่ได้ตั้งชื่อ')+'<br>คำสั่งหน้าเว็บ: '+command+'<br>สถานะรีเลย์: '+label+'</small><br>' +
                 '<div class="relay-actions"><button class="relay-btn on" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="true">ON</button>' +
-                '<button class="relay-btn off" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="false">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
+                '<button class="relay-btn off" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="false">OFF</button></div><div class="relay-status">'+escapeHtml(relayMessage)+'</div></div>';
             }).join('')}
           </div>
           <b>📊 ตรวจสอบอุปกรณ์วัด</b>
@@ -2256,7 +2275,10 @@ async function setRelay(deviceId, zone, state, button) {
   const buttons = card ? card.querySelectorAll('.relay-btn') : [];
   buttons.forEach(b => b.disabled = true);
   const status = card ? card.querySelector('.relay-status') : null;
-  if (status) status.textContent = 'กำลังส่งคำสั่ง ' + (state ? 'ON' : 'OFF') + '...';
+  const entry = {state:state, sentAt:Date.now(), status:'pending',
+    message:'กำลังส่งคำสั่ง '+(state?'ON':'OFF')+' ไปยัง '+deviceId+'...'};
+  relayUiState[relayUiKey(deviceId,zone)] = entry;
+  if (status) status.textContent = entry.message;
   try {
     const res = await fetch('/api/command/set', {
       method: 'POST', credentials: 'same-origin',
@@ -2266,14 +2288,19 @@ async function setRelay(deviceId, zone, state, button) {
     const result = await res.json().catch(() => ({}));
     if (!res.ok || !result.ok) {
       const message = result.error || ('HTTP ' + res.status);
-      if (status) status.textContent = 'ส่งไม่สำเร็จ: ' + message;
+      entry.status='error';
+      entry.message='ส่งไม่สำเร็จ: '+message;
+      if (status) status.textContent = entry.message;
       alert('ส่งคำสั่งไม่สำเร็จ: ' + message);
       return;
     }
-    if (status) status.textContent = 'รับคำสั่งแล้ว · รออุปกรณ์ยืนยันสถานะ';
-    await load();
+    entry.commandId = result.command_id || null;
+    entry.message = 'รับคำสั่งเข้าคิวแล้ว · '+deviceId+' รอยืนยันสถานะจริง';
+    if (status) status.textContent = entry.message;
   } catch (error) {
-    if (status) status.textContent = 'เชื่อมต่อไม่สำเร็จ: ' + (error.message || error);
+    entry.status='error';
+    entry.message='เชื่อมต่อไม่สำเร็จ: '+(error.message || error);
+    if (status) status.textContent = entry.message;
     alert('ส่งคำสั่งไม่สำเร็จ: ' + (error.message || error));
   } finally { buttons.forEach(b => b.disabled = false); }
 }
@@ -2354,11 +2381,14 @@ def _load_safe_elec_relay_command_state(device_id):
     return state
 
 
-def _load_next_safe_elec_relay_command(device_id):
-    """Return one oldest pending zone command, never a six-zone desired-state snapshot."""
+def _load_next_safe_elec_relay_command(device_id, allow_on=True):
+    """Return the latest pending command per zone; standby devices may still execute OFF."""
     if not _db_enabled():
         queue = relay_command_queue.get(device_id, [])
-        return queue.pop(0) if queue else None
+        for index, command in enumerate(queue):
+            if allow_on or command.get("state") is False:
+                return queue.pop(index)
+        return None
     response = requests.get(
         f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
         headers=_db_headers(),
@@ -2368,20 +2398,36 @@ def _load_next_safe_elec_relay_command(device_id):
             "status": "eq.pending",
             "created_at": f"gte.{datetime.fromtimestamp(time.time() - SAFE_ELEC_RELAY_COMMAND_TTL_SECONDS, tz=timezone.utc).isoformat()}",
             "select": "id,command_payload,created_at",
-            "order": "created_at.asc",
+            "order": "created_at.desc",
             "limit": "100",
         },
         timeout=5,
     )
     response.raise_for_status()
+    latest_by_zone = {}
     for row in response.json():
         payload = row.get("command_payload")
         if not isinstance(payload, dict):
             continue
         zone = payload.get("zone")
         desired = payload.get("state")
-        if zone in {f"z{i}" for i in range(1, 7)} and type(desired) is bool and row.get("id") is not None:
-            return {"id": str(row["id"]), "zone": zone, "state": desired}
+        if (
+            zone in {f"z{i}" for i in range(1, 7)}
+            and type(desired) is bool
+            and row.get("id") is not None
+            and zone not in latest_by_zone
+        ):
+            # Rows are newest-first: older pending commands for this zone are superseded.
+            latest_by_zone[zone] = row
+    candidates = sorted(
+        latest_by_zone.values(),
+        key=lambda row: str(row.get("created_at") or ""),
+    )
+    for row in candidates:
+        payload = row["command_payload"]
+        desired = payload["state"]
+        if allow_on or desired is False:
+            return {"id": str(row["id"]), "zone": payload["zone"], "state": desired}
     return None
 
 
@@ -2426,6 +2472,7 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
         timeout=5,
     )
     response.raise_for_status()
+    resolved_zones = set()
     for row in response.json():
         command = row.get("command_payload")
         if not isinstance(command, dict):
@@ -2434,6 +2481,10 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
         desired = command.get("state")
         if zone not in {f"z{i}" for i in range(1, 7)} or type(desired) is not bool:
             continue
+        if zone in resolved_zones:
+            continue
+        # Query is newest-first; never acknowledge a superseded older command.
+        resolved_zones.add(zone)
         zone_number = zone[1:]
         observed = telemetry.get(f"z_state_{zone_number}")
         if type(observed) is int and observed in (0, 1):
@@ -2492,7 +2543,9 @@ def set_command():
             return jsonify({"ok": False, "error": "RELAY_COMMAND_PERSISTENCE_FAILED"}), 503
     relay_state[dev_id][zone] = state
     if not _db_enabled():
-        relay_command_queue.setdefault(dev_id, []).append({
+        queue = relay_command_queue.setdefault(dev_id, [])
+        queue[:] = [command for command in queue if command.get("zone") != zone]
+        queue.append({
             "id": f"memory-{time.time_ns()}",
             "zone": zone,
             "state": state,
@@ -2506,13 +2559,15 @@ def set_command():
 
 # --- API ส่งคำสั่งให้ ESP ---
 @app.route("/api/command", methods=["GET"])
+@device_api_required
 def get_command():
     dev_id = request.args.get("device_id", "").strip()
     known_device = any(d["device_id"] == dev_id for d in devices)
     if not known_device:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    allow_on = request.args.get("allow_on", "true").strip().lower() == "true"
     try:
-        command = _load_next_safe_elec_relay_command(dev_id)
+        command = _load_next_safe_elec_relay_command(dev_id, allow_on=allow_on)
     except Exception as exc:
         print(f"[SAFE_ELEC] relay command read failed: {type(exc).__name__}")
         return jsonify({"ok": False, "error": "RELAY_COMMAND_READ_FAILED"}), 503

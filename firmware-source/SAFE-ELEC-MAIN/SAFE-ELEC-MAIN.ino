@@ -437,9 +437,10 @@ bool timeSynced = false;
 // ---- งานคลาวด์ ----
 unsigned long lastSend = 0;
 unsigned long lastCommandCheck = 0;
-const unsigned long COMMAND_CHECK_INTERVAL = 3000;
-char lastCommandHash[64] = {0};
-char pendingCommandId[64] = {0};
+const unsigned long COMMAND_CHECK_INTERVAL = 750;
+char pendingCommandId[6][64] = {{0}};
+char lastQueuedCommandId[6][64] = {{0}};
+volatile bool relayTelemetryForce = false;
 volatile bool cloudForceSync = false;
 volatile bool timerReapply = false;
 volatile bool cfgDirty = false;
@@ -1693,7 +1694,9 @@ void syncConfigFromCloud() {
 void sendCloudStatus() {
   // MASTER และ BACKUP ต้องรายงานตัวตนของตนเองขึ้น Cloud เสมอ ไม่ขึ้นกับสถานะผู้ควบคุม
   if (WiFi.status() != WL_CONNECTED || !cloudReady()) return;
-  if (millis() - lastSend < 10000) return;
+  const bool forceRelayReport = relayTelemetryForce;
+  if (!forceRelayReport && millis() - lastSend < 10000) return;
+  if (forceRelayReport) relayTelemetryForce = false;
   lastSend = millis();
 
   // ⚠️ คงรูปแบบ payload เดิม: เมื่ออ่านไม่ได้ส่งค่าล่าสุดที่ดี ถ้ายังไม่เคยมีใช้ค่าตั้งต้นเดิม (25/60/0)
@@ -1754,7 +1757,11 @@ void sendCloudStatus() {
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin(String(CLOUD_BASE) + CLOUD_ENDPOINT)) { cloudResult(false, "status"); return; }
+  if (!http.begin(String(CLOUD_BASE) + CLOUD_ENDPOINT)) {
+    if (forceRelayReport) relayTelemetryForce = true;
+    cloudResult(false, "status");
+    return;
+  }
   http.addHeader("Content-Type", "application/json");
   if (strlen(SAFE_ELEC_DEVICE_TOKEN) > 0) http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
   int code = http.POST(payload);
@@ -1763,46 +1770,60 @@ void sendCloudStatus() {
     Serial.println("[CLOUD] ✅ ส่งสถานะเรียบร้อย");
     cloudResult(true, "status");
   } else {
+    if (forceRelayReport) relayTelemetryForce = true;
     cloudResult(code > 0 && code < 500, "status");
   }
 }
 
 void checkCloudCommand() {
-  if (!IS_MAIN_DEVICE && !systemState.iAmInControl) return;
   if (WiFi.status() != WL_CONNECTED || !cloudReady()) return;
   if (millis() - lastCommandCheck < COMMAND_CHECK_INTERVAL) return;
   lastCommandCheck = millis();
+  if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32) {
+    cloudResult(false, "command");
+    return;
+  }
 
   HTTPClient http;
-  http.setConnectTimeout(3000);
-  http.setTimeout(4000);
-  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID);
+  http.setConnectTimeout(2000);
+  http.setTimeout(2500);
+  const bool allowOnCommands = systemState.iAmInControl && !safetyLockout();
+  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID) +
+               "&allow_on=" + String(allowOnCommands ? "true" : "false");
   if (!http.begin(url)) { cloudResult(false, "command"); return; }
+  http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
 
   int httpCode = http.GET();
   if (httpCode == 200) {
     String payload = http.getString();
     StaticJsonDocument<512> doc;
     DeserializationError error = deserializeJson(doc, payload);
-    if (!error && doc["command"].is<JsonObject>()) {
+    const String responseDeviceId = doc["device_id"] | "";
+    if (!error && doc["ok"] == true &&
+        responseDeviceId == String(DEVICE_ID) &&
+        doc["command"].is<JsonObject>()) {
       JsonObject command = doc["command"].as<JsonObject>();
       String commandId = command["id"] | "";
       String zoneKey = command["zone"] | "";
-      if (commandId.length() &&
+      if (commandId.length() && commandId.length() < 64 &&
           zoneKey.length() == 2 && zoneKey[0] == 'z' &&
           zoneKey[1] >= '1' && zoneKey[1] <= '6' &&
           command["state"].is<bool>()) {
         const int zoneIndex = zoneKey[1] - '1';
         bool queued = false;
         portENTER_CRITICAL(&commandMux);
-        if (strcmp(commandId.c_str(), lastCommandHash) != 0) {
+        if (strcmp(commandId.c_str(), lastQueuedCommandId[zoneIndex]) != 0) {
           pendingCmd[zoneIndex] = command["state"].as<bool>() ? 1 : 0;
-          strlcpy(pendingCommandId, commandId.c_str(), sizeof(pendingCommandId));
+          strlcpy(pendingCommandId[zoneIndex], commandId.c_str(),
+                  sizeof(pendingCommandId[zoneIndex]));
+          strlcpy(lastQueuedCommandId[zoneIndex], commandId.c_str(),
+                  sizeof(lastQueuedCommandId[zoneIndex]));
           queued = true;
         }
         portEXIT_CRITICAL(&commandMux);
-        if (queued) Serial.printf("[เว็บ] รับคำสั่งเดี่ยว %s → %s\n",
-          zoneKey.c_str(), command["state"].as<bool>() ? "ON" : "OFF");
+        if (queued) Serial.printf("[เว็บ] รับคำสั่ง %s / %s → %s\n",
+          DEVICE_ID, zoneKey.c_str(),
+          command["state"].as<bool>() ? "ON" : "OFF");
       }
     }
     cloudResult(true, "command");
@@ -1815,23 +1836,27 @@ void checkCloudCommand() {
 void applyPendingCommands() {
   for (int i = 0; i < 6; i++) {
     int8_t v = -1;
-    char commandId[sizeof(pendingCommandId)] = {0};
+    char commandId[64] = {0};
     portENTER_CRITICAL(&commandMux);
     v = pendingCmd[i];
     pendingCmd[i] = -1;
-    strlcpy(commandId, pendingCommandId, sizeof(commandId));
+    strlcpy(commandId, pendingCommandId[i], sizeof(commandId));
+    pendingCommandId[i][0] = '\0';
     portEXIT_CRITICAL(&commandMux);
     if (v < 0) continue;
 
-    // Reassert the physical output even when the in-memory state already matches.
+    // Reassert the physical output; fresh telemetry acknowledges the exact zone.
     bool ok = setRelayZoneSrc(i, v == 1, SRC_MANUAL);
-    if (ok && commandId[0]) {
+    if (ok) {
+      relayTelemetryForce = true;
+    } else if (commandId[0]) {
       portENTER_CRITICAL(&commandMux);
-      strlcpy(lastCommandHash, commandId, sizeof(lastCommandHash));
-      if (strcmp(pendingCommandId, commandId) == 0) pendingCommandId[0] = '\0';
+      if (strcmp(lastQueuedCommandId[i], commandId) == 0)
+        lastQueuedCommandId[i][0] = '\0';
       portEXIT_CRITICAL(&commandMux);
     }
-    Serial.printf("[เว็บ] Z%d → %s %s\n", i + 1, v ? "เปิด ✅" : "ปิด ❌", ok ? "" : "(ถูกปฏิเสธ)");
+    Serial.printf("[เว็บ] %s Z%d → %s %s\n", DEVICE_ID, i + 1,
+      v ? "เปิด" : "ปิด", ok ? "รอ GPIO/Telemetry ยืนยัน" : "(ถูกปฏิเสธ)");
   }
 }
 
@@ -1842,9 +1867,9 @@ void cloudTask(void* param) {
     if (WiFi.status() == WL_CONNECTED) {
       AlertMsg m;
       if (alertQ && xQueueReceive(alertQ, &m, 0) == pdTRUE) lineNotifySendNow(m);
-      syncConfigFromCloud();
-      sendCloudStatus();
       checkCloudCommand();
+      sendCloudStatus();
+      syncConfigFromCloud();
       jarvisFirmwareOtaTick();
       jarvisBackupRomOtaTick();
     }
