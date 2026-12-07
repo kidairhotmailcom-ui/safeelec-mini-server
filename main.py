@@ -1090,8 +1090,8 @@ def check_login():
     if request.path == "/api/data" and request.method == "POST":
         return
 
-    # ESP32 GET command/config routes bypass browser login; device commands
-    # still require the per-device X-Device-Token decorator on the route.
+    # Legacy ESP32 polling remains compatible; ON commands are gated by the
+    # device's reported control/safety state. Updated firmware uses token auth.
     if request.path in ["/api/config", "/api/command"] and request.method == "GET":
         return
 

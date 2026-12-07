@@ -314,6 +314,8 @@ class RelayControlTests(unittest.TestCase):
         main.relay_command_queue["SAFE-001-BAK"].append({
             "id": "backup-z4", "zone": "z4", "state": True,
         })
+        next(d for d in main.devices if d["device_id"] == "SAFE-001")["in_control"] = True
+        next(d for d in main.devices if d["device_id"] == "SAFE-001-BAK")["in_control"] = True
         master = self.client.get(
             "/api/device/command?device_id=SAFE-001",
             headers={"X-Device-Token": "test-token-master"},
@@ -387,6 +389,23 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["device_id"], "SAFE-001")
         self.assertIsNone(response.get_json()["command"])
+
+
+    def test_legacy_poll_gates_on_by_server_reported_control_and_safety(self):
+        device = next(d for d in main.devices if d["device_id"] == "SAFE-001")
+        main.relay_command_queue["SAFE-001"].append({
+            "id": "legacy-on", "zone": "z1", "state": True,
+        })
+        device["in_control"] = False
+        standby = self.client.get("/api/command?device_id=SAFE-001").get_json()
+        self.assertIsNone(standby["command"])
+        device["in_control"] = True
+        device["safety_lock"] = True
+        locked = self.client.get("/api/command?device_id=SAFE-001").get_json()
+        self.assertIsNone(locked["command"])
+        device["safety_lock"] = False
+        active = self.client.get("/api/command?device_id=SAFE-001").get_json()
+        self.assertEqual(active["command"]["id"], "legacy-on")
 
     def test_alert_worker_is_not_abandoned_during_interpreter_shutdown(self):
         device = {"device_id": "SAFE-001", "alert_level": "offline"}
