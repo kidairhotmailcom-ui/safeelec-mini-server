@@ -1,15 +1,86 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set +x
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_DIR="${TMPDIR:-/tmp}/arduino-cli-safe-elec"
-BUILD_DIR="${TMPDIR:-/tmp}/safe-elec-firmware-build"
+BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build}"
+ARTIFACT_DIR="$BUILD_DIR/shared"
+CREDENTIALS_FILE=""
 ESP32_INDEX="https://espressif.github.io/arduino-esp32/package_esp32_index.json"
 FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc"
+JARVIS_BASE="https://petchnikka-jarvis-core.onrender.com"
+JARVIS_AUDIENCE="$JARVIS_BASE/api/jarvis/v1/safe-elec/buildkite"
+JARVIS_CREDENTIALS_URL="$JARVIS_BASE/api/jarvis/v1/safe-elec/firmware/ci-credentials"
 
-mkdir -p "$CLI_DIR" "$BUILD_DIR"
+mkdir -p "$CLI_DIR" "$BUILD_DIR" "$ARTIFACT_DIR"
 if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
   echo "curl and tar are required for the pinned firmware build toolchain" >&2
+  exit 1
+fi
+
+CREATED_MAIN_SECRETS=0
+CREATED_BACKUP_SECRETS=0
+cleanup() {
+  if [ "$CREATED_MAIN_SECRETS" -eq 1 ]; then
+    rm -f "$ROOT/firmware-source/SAFE-ELEC-MAIN/secrets.h"
+  fi
+  if [ "$CREATED_BACKUP_SECRETS" -eq 1 ]; then
+    rm -f "$ROOT/firmware-source/SAFE-ELEC-BACKUP/secrets.h"
+  fi
+  if [ -n "$CREDENTIALS_FILE" ]; then
+    rm -f "$CREDENTIALS_FILE"
+  fi
+}
+trap cleanup EXIT
+
+# A PR compile proves source compatibility only; it never receives production credentials.
+if [[ -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ]]; then
+  CREDENTIAL_MODE="pr"
+elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
+  CREDENTIAL_MODE="jarvis"
+  if ! command -v buildkite-agent >/dev/null 2>&1; then
+    echo "Buildkite agent is required to obtain a JARVIS OIDC identity." >&2
+    exit 1
+  fi
+  CREDENTIALS_FILE="$(mktemp "$BUILD_DIR/jarvis-credentials.XXXXXX")"
+  OIDC_TOKEN="$(buildkite-agent oidc request-token --audience "$JARVIS_AUDIENCE" --lifetime 300)"
+  if [[ "${#OIDC_TOKEN}" -lt 100 ]]; then
+    unset OIDC_TOKEN
+    echo "Buildkite did not issue a valid short-lived JARVIS OIDC identity." >&2
+    exit 1
+  fi
+  if ! curl --fail --silent --show-error --connect-timeout 15 --max-time 45 \
+    --request POST \
+    --header "Authorization: Bearer ${OIDC_TOKEN}" \
+    --header "Content-Type: application/json" \
+    --data '{}' \
+    "$JARVIS_CREDENTIALS_URL" > "$CREDENTIALS_FILE"; then
+    unset OIDC_TOKEN
+    echo "JARVIS Vault credential request failed; firmware compilation stopped." >&2
+    exit 1
+  fi
+  unset OIDC_TOKEN
+  python3 - "$CREDENTIALS_FILE" <<'PYVALIDATE'
+import json, pathlib, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert data.get("ok") is True, "JARVIS did not approve credential delivery"
+assert data.get("credential_authority") == "jarvis_vault", "device credential authority mismatch"
+assert data.get("web_credential_authority") == "jarvis_vault", "web credential authority mismatch"
+for key in ("master_device_token", "backup_device_token",
+            "master_web_user", "master_web_password",
+            "backup_web_user", "backup_web_password"):
+    value = data.get(key)
+    if not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_"):
+        raise SystemExit("JARVIS Vault response is missing a required credential field")
+for key in ("master_device_token", "backup_device_token",
+            "master_web_password", "backup_web_password"):
+    if len(data[key]) < 32:
+        raise SystemExit("JARVIS Vault returned a credential below the required strength")
+PYVALIDATE
+else
+  echo "Refusing firmware compilation outside a Buildkite PR validation or trusted main build." >&2
   exit 1
 fi
 
@@ -27,77 +98,61 @@ CLI="$CLI_DIR/arduino-cli"
 "$CLI" lib install DallasTemperature
 "$CLI" lib install "ArduinoJson@6.21.5"
 
-CREATED_MAIN_SECRETS=0
-CREATED_BACKUP_SECRETS=0
-cleanup() {
-  if [ "$CREATED_MAIN_SECRETS" -eq 1 ]; then
-    rm -f "$ROOT/firmware-source/SAFE-ELEC-MAIN/secrets.h"
-  fi
-  if [ "$CREATED_BACKUP_SECRETS" -eq 1 ]; then
-    rm -f "$ROOT/firmware-source/SAFE-ELEC-BACKUP/secrets.h"
-  fi
+write_secrets_header() {
+  local role="$1"
+  local secrets="$2"
+  python3 - "$secrets" "$role" "$CREDENTIAL_MODE" "${CREDENTIALS_FILE:-}" <<'PYSECRETS'
+import json, os, pathlib, sys
+target, role, mode, credentials_path = sys.argv[1:]
+if mode == "pr":
+    # Compile-only dummy values; they are never accepted by the production device registry.
+    suffix = role.lower()
+    values = {
+        "SAFE_ELEC_DEVICE_TOKEN": ("PR_ONLY_" + suffix + "_device_token_").ljust(48, "x"),
+        "SAFE_ELEC_WEB_USER": "pr-validation",
+        "SAFE_ELEC_WEB_PASS": ("PR_ONLY_" + suffix + "_web_password_").ljust(48, "y"),
+    }
+else:
+    data = json.loads(pathlib.Path(credentials_path).read_text(encoding="utf-8"))
+    prefix = role.lower()
+    values = {
+        "SAFE_ELEC_DEVICE_TOKEN": data[prefix + "_device_token"],
+        "SAFE_ELEC_WEB_USER": data[prefix + "_web_user"],
+        "SAFE_ELEC_WEB_PASS": data[prefix + "_web_password"],
+    }
+if any(not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_")
+       for value in values.values()):
+    raise SystemExit("JARVIS Vault returned incomplete compile credentials")
+if len(values["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(values["SAFE_ELEC_WEB_PASS"]) < 32:
+    raise SystemExit("JARVIS compile credentials do not meet minimum strength")
+lines = ["#pragma once"]
+for name, value in values.items():
+    lines.append(f"#define {name} {json.dumps(value)}")
+lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
+path = pathlib.Path(target)
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+os.chmod(path, 0o600)
+PYSECRETS
 }
-trap cleanup EXIT
 
 build_sketch() {
   local role="$1"
   local folder="$2"
   local role_define="$3"
-  local DEVICE_TOKEN WEB_USER WEB_PASS
   local sketch="$ROOT/firmware-source/$folder"
   local secrets="$sketch/secrets.h"
   local build_path="$BUILD_DIR/$folder"
-  local artifact_dir="$BUILD_DIR/shared"
-
   if [ -e "$secrets" ]; then
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
-  # Inject only the role-scoped device identity token fetched ephemerally from JARVIS Vault
-  # after Buildkite OIDC validation. Customer Wi-Fi stays in device NVS.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
-    TOKEN_ENV_NAME="SAFE_ELEC_MASTER_DEVICE_TOKEN"
-    DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
-    WEB_USER="${SAFE_ELEC_MASTER_WEB_USER:-}"
-    WEB_PASS="${SAFE_ELEC_MASTER_WEB_PASS:-}"
   else
     CREATED_BACKUP_SECRETS=1
-    TOKEN_ENV_NAME="SAFE_ELEC_BACKUP_DEVICE_TOKEN"
-    DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
-    WEB_USER="${SAFE_ELEC_BACKUP_WEB_USER:-}"
-    WEB_PASS="${SAFE_ELEC_BACKUP_WEB_PASS:-}"
   fi
-  if [ -z "$DEVICE_TOKEN" ] || [ "${#DEVICE_TOKEN}" -lt 32 ]; then
-    echo "Missing or invalid JARVIS Vault credential for $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
-    exit 1
-  fi
-  if [ -z "$WEB_USER" ] || [ -z "$WEB_PASS" ] || [ "${#WEB_PASS}" -lt 32 ]; then
-    echo "Missing or invalid JARVIS Vault local web-admin credential for $role." >&2
-    exit 1
-  fi
-  export DEVICE_TOKEN WEB_USER WEB_PASS
-
-  python3 - "$secrets" <<'PYSECRETS'
-import json, os, pathlib, sys
-required = {
-    "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
-    "SAFE_ELEC_WEB_USER": os.environ.get("WEB_USER", ""),
-    "SAFE_ELEC_WEB_PASS": os.environ.get("WEB_PASS", ""),
-}
-missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
-if missing:
-    raise SystemExit("Missing JARVIS Vault firmware credentials: " + ", ".join(missing))
-if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(required["SAFE_ELEC_WEB_PASS"]) < 32:
-    raise SystemExit("SAFE-ELEC device and web-admin credentials must be at least 32 characters")
-lines = ["#pragma once"]
-for name, value in required.items():
-    lines.append(f"#define {name} {json.dumps(value)}")
-# Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
-lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
-pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
-PYSECRETS
-  mkdir -p "$build_path" "$artifact_dir"
+  write_secrets_header "$role" "$secrets"
+  mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
   "$CLI" compile \
     --fqbn "$FQBN" \
@@ -105,12 +160,20 @@ PYSECRETS
     --build-path "$build_path" \
     --build-property "compiler.cpp.extra_flags=-DIS_MAIN_DEVICE=$role_define" \
     "$sketch"
-  test -s "$build_path/$(basename "$sketch").ino.bin"
-  cp "$build_path/$(basename "$sketch").ino.bin" "$artifact_dir/"
+  local binary="$build_path/$(basename "$sketch").ino.bin"
+  test -s "$binary"
+  cp "$binary" "$ARTIFACT_DIR/"
   rm -f "$secrets"
+  if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
+    CREATED_MAIN_SECRETS=0
+  else
+    CREATED_BACKUP_SECRETS=0
+  fi
 }
 
 build_sketch MASTER SAFE-ELEC-MAIN true
 build_sketch BACKUP SAFE-ELEC-BACKUP false
 
-echo "PASS: MASTER and BACKUP firmware sketches compiled independently."
+test -s "$ARTIFACT_DIR/SAFE-ELEC-MAIN.ino.bin"
+test -s "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"
+echo "PASS: MASTER and BACKUP firmware sketches compiled independently using ${CREDENTIAL_MODE} credentials."
