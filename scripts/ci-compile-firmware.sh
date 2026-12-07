@@ -63,7 +63,7 @@ build_sketch() {
   export DEVICE_TOKEN
 
   python3 - "$secrets" <<'PYSECRETS'
-import json, os, pathlib, sys
+import json, os, pathlib, secrets, sys
 required = {
     "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
 }
@@ -75,6 +75,10 @@ if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32:
 lines = ["#pragma once"]
 for name, value in required.items():
     lines.append(f"#define {name} {json.dumps(value)}")
+# Local web administration is intentionally locked to a per-build random secret.
+# It is never injected from Buildkite secrets or printed to logs; management/OTA uses JARVIS.
+lines.append('#define SAFE_ELEC_WEB_USER "jarvis-device"')
+lines.append(f"#define SAFE_ELEC_WEB_PASS {json.dumps(secrets.token_urlsafe(48))}")
 # Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
 lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
 pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
