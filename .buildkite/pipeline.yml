@@ -1,3 +1,11 @@
+# Inject the existing encrypted Buildkite cluster secrets into job environments.
+# Values remain in Buildkite Secrets; never store them in this repository.
+secrets:
+  - SAFE_ELEC_MASTER_DEVICE_TOKEN
+  - SAFE_ELEC_BACKUP_DEVICE_TOKEN
+  - SAFE_ELEC_WEB_USER
+  - SAFE_ELEC_WEB_PASS
+
 steps:
   - label: ":python: SAFE-ELEC / AUTO IoT PRO validation"
     key: "python-validation"
@@ -11,8 +19,7 @@ steps:
       python3 -m unittest discover -s tests -p "test_*.py" -v
       echo "PASS: Python validation and unit tests completed."
 
-  # Protected firmware credentials must never be exposed to pull-request builds.
-  # Compile and upload only after the change is on the trusted main branch.
+  # Protected firmware credentials are injected only on the trusted main branch.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
     key: "firmware-compile"
     depends_on: "python-validation"
