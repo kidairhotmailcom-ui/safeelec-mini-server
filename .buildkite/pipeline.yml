@@ -32,7 +32,7 @@ steps:
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
     key: "firmware-compile"
     depends_on: "python-validation"
-    if: build.branch == "main"
+    if: build.pull_request.id == null && build.branch == "main"
     command: |
       set -euo pipefail
       set +x
@@ -60,7 +60,7 @@ steps:
   - label: ":cloud: Stage both firmware images in JARVIS Private Storage"
     key: "jarvis-firmware-upload"
     depends_on: "firmware-compile"
-    if: build.branch == "main"
+    if: build.pull_request.id == null && build.branch == "main"
     command: |
       set -euo pipefail
       set +x
