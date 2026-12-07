@@ -19,10 +19,12 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn("JARVIS_BUILDKITE_OIDC_TOKEN", UPLOAD)
 
     def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
+        validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
         self.assertIn("buildkite-agent oidc request-token", COMPILE)
         self.assertIn("/firmware/ci-credentials", COMPILE)
-        self.assertIn("credential_authority", COMPILE)
-        self.assertIn("jarvis_vault", COMPILE)
+        self.assertIn("validate-jarvis-firmware-credentials.py", COMPILE)
+        self.assertIn("credential_authority", validator)
+        self.assertIn("jarvis_vault", validator)
         self.assertIn("BUILDKITE_PULL_REQUEST", COMPILE)
         self.assertIn("PR_ONLY_", COMPILE)
         self.assertNotIn("SAFE_ELEC_MASTER_DEVICE_TOKEN", COMPILE + PIPELINE)
