@@ -15,7 +15,7 @@ steps:
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP (PR validation)"
     key: "firmware-compile-pr"
     depends_on: "python-validation"
-    if: build.pull_request.id != null
+    if: build.branch != "main"
     command: |
       set -euo pipefail
       export SAFE_ELEC_MASTER_DEVICE_TOKEN="PR_VALIDATION_ONLY_MASTER_TOKEN_000000000000000000000000"
