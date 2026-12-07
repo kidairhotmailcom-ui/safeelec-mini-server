@@ -393,6 +393,7 @@ FIELD_MAP = {
     "id": "device_id", "esp_id": "device_id", "esp": "device_id",
     "site": "site_name", "cust": "customer_id", "role": "role",
     "is_master": "is_master", "active": "backup_active", "backup_active": "backup_active",
+    "in_control": "in_control", "safety_latched": "safety_lock",
     "partner": "partner_online", "partner_online": "partner_online", "master": "is_master",
     "t": "current_temp", "temp": "current_temp", "temperature": "current_temp", "temp_max_c": "current_temp",
     "humi": "humidity", "rh": "humidity", "humidity_rh": "humidity",
@@ -443,7 +444,7 @@ TEMPLATE = {
     "is_online": False, "status_summary": "offline",
     "last_alert_sent": None,
     "role": "UNKNOWN", "is_master": False,
-    "backup_active": False, "partner_online": None, "partner_id": "",
+    "backup_active": False, "in_control": False, "partner_online": None, "partner_id": "",
     "current_temp": None, "humidity": None, "power_status": "MAIN AC",
     "wiring_fault": False, "critical_shutdown": False,
     "relay_state": {"z1": None, "z2": None, "z3": None, "z4": None, "z5": None, "z6": None},
@@ -2559,13 +2560,15 @@ def set_command():
 
 # --- API ส่งคำสั่งให้ ESP ---
 @app.route("/api/command", methods=["GET"])
-@device_api_required
 def get_command():
     dev_id = request.args.get("device_id", "").strip()
-    known_device = any(d["device_id"] == dev_id for d in devices)
-    if not known_device:
+    device = next((d for d in devices if d["device_id"] == dev_id), None)
+    if device is None:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
-    allow_on = request.args.get("allow_on", "true").strip().lower() == "true"
+    # Legacy firmware may omit the token; ON is still gated by fresh board-reported
+    # authority and the safety latch. Updated firmware uses the token-protected route.
+    requested_allow_on = request.args.get("allow_on", "true").strip().lower() == "true"
+    allow_on = requested_allow_on and device.get("in_control") is True and not device.get("safety_lock")
     try:
         command = _load_next_safe_elec_relay_command(dev_id, allow_on=allow_on)
     except Exception as exc:
@@ -2577,35 +2580,21 @@ def get_command():
 @app.route("/api/device/command", methods=["GET"])
 @device_api_required
 def get_device_command():
-
-    import hashlib
-
-    dev_id = request.args.get("device_id", "")
-    if not any(device.get("device_id") == dev_id for device in devices):
+    dev_id = request.args.get("device_id", "").strip()
+    device = next((item for item in devices if item.get("device_id") == dev_id), None)
+    if device is None:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+
+    requested_allow_on = request.args.get("allow_on", "true").strip().lower() == "true"
+    allow_on = requested_allow_on and device.get("in_control") is True and not device.get("safety_lock")
     try:
-        s = _load_safe_elec_relay_command_state(dev_id)
+        command = _load_next_safe_elec_relay_command(dev_id, allow_on=allow_on)
     except Exception as exc:
         print(f"[SAFE_ELEC] relay command read failed: {type(exc).__name__}")
         return jsonify({"ok": False, "error": "RELAY_COMMAND_READ_FAILED"}), 503
 
-    if s is None:
-        return jsonify({"ok": False, "error": "COMMAND_STATE_NOT_FOUND"}), 404
+    return jsonify({"ok": True, "device_id": dev_id, "command": command})
 
-    hash_str = json.dumps(s, sort_keys=True)
-    cmd_hash = hashlib.md5(hash_str.encode()).hexdigest()[:8]
-
-    return jsonify({
-        "ok": True,
-        "device_id": dev_id,
-        "cmd_hash": cmd_hash,
-        "z1": s.get("z1", False),
-        "z2": s.get("z2", False),
-        "z3": s.get("z3", False),
-        "z4": s.get("z4", False),
-        "z5": s.get("z5", False),
-        "z6": s.get("z6", False)
-    })  
 @app.route("/admin/test-email")
 def test_email():
     if "username" not in session:

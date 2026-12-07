@@ -1673,7 +1673,7 @@ void checkCloudCommand() {
   http.setConnectTimeout(2000);
   http.setTimeout(2500);
   const bool allowOnCommands = systemState.iAmInControl && !safetyLockout();
-  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID) +
+  String url = String(CLOUD_BASE) + "/api/device/command?device_id=" + String(DEVICE_ID) +
                "&allow_on=" + String(allowOnCommands ? "true" : "false");
   if (!http.begin(url)) { cloudResult(false, "command"); return; }
   http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
