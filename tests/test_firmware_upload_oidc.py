@@ -18,6 +18,8 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn("OWNER_ACCESS_TOKEN", PIPELINE)
         self.assertNotIn("secrets:", PIPELINE)
         self.assertIn("ci-credentials", PIPELINE)
+        self.assertIn("master_web_password", PIPELINE)
+        self.assertIn("backup_web_password", PIPELINE)
         self.assertNotIn("SAFE_ELEC_WIFI_SSID", PIPELINE)
         self.assertNotIn("SAFE_ELEC_WIFI_PASS", PIPELINE)
 
