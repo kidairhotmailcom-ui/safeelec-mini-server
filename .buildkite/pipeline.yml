@@ -1,11 +1,3 @@
-# Inject the existing encrypted Buildkite cluster secrets into job environments.
-# Values remain in Buildkite Secrets; never store them in this repository.
-secrets:
-  - SAFE_ELEC_MASTER_DEVICE_TOKEN
-  - SAFE_ELEC_BACKUP_DEVICE_TOKEN
-  - SAFE_ELEC_WEB_USER
-  - SAFE_ELEC_WEB_PASS
-
 steps:
   - label: ":python: SAFE-ELEC / AUTO IoT PRO validation"
     key: "python-validation"
@@ -24,6 +16,11 @@ steps:
     key: "firmware-compile"
     depends_on: "python-validation"
     if: build.branch == "main"
+    secrets:
+      - SAFE_ELEC_MASTER_DEVICE_TOKEN
+      - SAFE_ELEC_BACKUP_DEVICE_TOKEN
+      - SAFE_ELEC_WEB_USER
+      - SAFE_ELEC_WEB_PASS
     command: |
       set -euo pipefail
       bash scripts/ci-compile-firmware.sh
