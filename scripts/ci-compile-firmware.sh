@@ -51,12 +51,42 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
-  cp "$sketch/secrets.example.h" "$secrets"
+  # Generate ephemeral, role-scoped secrets from protected Buildkite environment.
+  # Never use the committed example placeholders for a deployable firmware build.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
+    DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
   else
     CREATED_BACKUP_SECRETS=1
+    DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
   fi
+  export DEVICE_TOKEN
+  export SAFE_ELEC_WIFI_SSID="${SAFE_ELEC_WIFI_SSID:-}"
+  export SAFE_ELEC_WIFI_PASS="${SAFE_ELEC_WIFI_PASS:-}"
+  export SAFE_ELEC_WEB_USER="${SAFE_ELEC_WEB_USER:-}"
+  export SAFE_ELEC_WEB_PASS="${SAFE_ELEC_WEB_PASS:-}"
+
+  python3 - "$secrets" <<'PYSECRETS'
+import json, os, pathlib, sys
+required = {
+    "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
+    "SAFE_ELEC_WIFI_SSID": os.environ["SAFE_ELEC_WIFI_SSID"],
+    "SAFE_ELEC_WIFI_PASS": os.environ["SAFE_ELEC_WIFI_PASS"],
+    "SAFE_ELEC_WEB_USER": os.environ["SAFE_ELEC_WEB_USER"],
+    "SAFE_ELEC_WEB_PASS": os.environ["SAFE_ELEC_WEB_PASS"],
+}
+missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
+if missing:
+    raise SystemExit("Missing protected Buildkite firmware variables: " + ", ".join(missing))
+if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32:
+    raise SystemExit("Role-specific SAFE-ELEC device token must be at least 32 characters")
+lines = ["#pragma once"]
+for name, value in required.items():
+    lines.append(f"#define {name} {json.dumps(value)}")
+# Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
+lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
+pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PYSECRETS
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
   "$CLI" compile \
