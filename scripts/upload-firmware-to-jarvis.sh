@@ -8,15 +8,33 @@ API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
 UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
 
-echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
+UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-production}"
+case "$UPLOAD_MODE" in
+  production|master-only-test) ;;
+  *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test." >&2; exit 1 ;;
+esac
+if [[ "$UPLOAD_MODE" == "master-only-test" && ( "${BUILDKITE_BRANCH:-}" != "main" || -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ) ]]; then
+  echo "ERROR: MASTER-only test uploads are allowed only from a trusted main build." >&2
+  exit 1
+fi
+if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
+  echo "JARVIS target policy: explicit MASTER-only TEST upload; BACKUP is not staged or authorized."
+else
+  echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
+fi
 
 upload_one() {
   local role="$1"
   local device_id="$2"
   local sketch_dir="$3"
   local binary="$4"
+  local test_mode="${5:-false}"
   local version
   local oidc_token
+  local -a extra_headers=()
+  if [[ "$test_mode" == "true" ]]; then
+    extra_headers+=(--header "X-Firmware-Test-Mode: master-only")
+  fi
 
   if [[ ! -s "$binary" ]]; then
     echo "ERROR: compiled firmware binary missing or empty: $binary" >&2
@@ -55,6 +73,7 @@ PY
     --header "X-Firmware-Device-Role: $role" \
     --header "X-Buildkite-Build-Number: ${BUILDKITE_BUILD_NUMBER:-unknown}" \
     --header "X-Source-Commit: ${BUILDKITE_COMMIT:-unknown}" \
+    "${extra_headers[@]}" \
     --data-binary "@$binary" \
     "$UPLOAD_URL" > "$response_file"
   unset oidc_token
@@ -81,9 +100,13 @@ print(f"JARVIS_STAGED: {role} {version} sha256={expected_hash} path={payload.get
 PY
 }
 
-# Always stage both signed-update artifacts. JARVIS Command Center is the only
-# place where the owner selects a device and explicitly issues OTA authorization.
-upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
-
-echo "PASS: BACKUP and MASTER firmware images uploaded to JARVIS Private Storage; no device was flashed."
+# Production preserves BACKUP-first staging. The separate test mode is explicit,
+# MASTER-only, and still requires the JARVIS server-side test flag plus owner approval.
+if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
+  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" true
+  echo "PASS: MASTER-only test firmware staged in JARVIS Private Storage; no device was flashed."
+else
+  upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+  echo "PASS: BACKUP and MASTER firmware images uploaded to JARVIS Private Storage; no device was flashed."
+fi
