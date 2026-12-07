@@ -6,6 +6,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PIPELINE = (ROOT / ".buildkite" / "pipeline.yml").read_text(encoding="utf-8")
 COMPILE = (ROOT / "scripts" / "ci-compile-firmware.sh").read_text(encoding="utf-8")
 UPLOAD = (ROOT / "scripts" / "upload-firmware-to-jarvis.sh").read_text(encoding="utf-8")
+MAIN_SOURCE = (ROOT / "main.py").read_text(encoding="utf-8")
+CREDENTIAL_MIGRATION = (ROOT / "supabase" / "migrations" /
+    "20261207000100_safe_elec_jarvis_credential_hash_sync.sql").read_text(encoding="utf-8")
 
 
 class FirmwareUploadOidcTests(unittest.TestCase):
@@ -42,6 +45,12 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertLess(UPLOAD.index("upload_one BACKUP"), UPLOAD.index("upload_one MAIN"))
         self.assertIn("/firmware/ci-upload", UPLOAD)
         self.assertIn("no_device_flash", UPLOAD)
+
+    def test_jarvis_hash_sync_is_the_only_runtime_device_token_authority(self):
+        self.assertNotIn("DEVICE_TOKENS_JSON", MAIN_SOURCE)
+        self.assertIn("/api/jarvis/v1/device-credentials/sync", MAIN_SOURCE)
+        self.assertIn("previous_token_hash", MAIN_SOURCE)
+        self.assertIn("previous_token_hash", CREDENTIAL_MIGRATION)
 
 
 if __name__ == "__main__":
