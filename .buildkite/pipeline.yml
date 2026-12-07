@@ -39,8 +39,9 @@ steps:
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
       sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
-      buildkite-agent artifact upload "/tmp/safe-elec-firmware-build/shared/*.ino.bin"
-      buildkite-agent artifact upload "/tmp/safe-elec-firmware-build/shared/SHA256SUMS"
+      cd /tmp/safe-elec-firmware-build/shared
+      buildkite-agent artifact upload "*.ino.bin"
+      buildkite-agent artifact upload "SHA256SUMS"
       echo "PASS: MASTER and BACKUP compiled; binaries and SHA-256 manifest saved as Buildkite artifacts."
     timeout_in_minutes: 30
 
