@@ -8,6 +8,15 @@ API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
 UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
 
+if [[ "${BUILDKITE_BRANCH:-}" != "main" ]]; then
+  echo "ERROR: JARVIS firmware staging is allowed only from the trusted main branch." >&2
+  exit 1
+fi
+if [[ ! "${BUILDKITE_COMMIT:-}" =~ ^[0-9a-fA-F]{40,64}$ ]]; then
+  echo "ERROR: Buildkite did not provide an exact commit SHA for firmware staging." >&2
+  exit 1
+fi
+
 UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-production}"
 case "$UPLOAD_MODE" in
   production|master-only-test) ;;
@@ -72,7 +81,7 @@ PY
     --header "X-Firmware-Device-Id: $device_id" \
     --header "X-Firmware-Device-Role: $role" \
     --header "X-Buildkite-Build-Number: ${BUILDKITE_BUILD_NUMBER:-unknown}" \
-    --header "X-Source-Commit: ${BUILDKITE_COMMIT:-unknown}" \
+    --header "X-Source-Commit: ${BUILDKITE_COMMIT}" \
     "${extra_headers[@]}" \
     --data-binary "@$binary" \
     "$UPLOAD_URL" > "$response_file"
