@@ -111,8 +111,8 @@ const char* LINE_API        = "https://notify-api.line.me/api/notify";
 const char* LINE_TOKEN      = SAFE_ELEC_LINE_TOKEN;
 
 // ⚠️ ล็อกอินหน้าเว็บ/OTA — ต้องเปลี่ยนก่อนใช้งานจริง
-const char* WEB_USER        = "jarvis-device";
-const char* WEB_PASS        = SAFE_ELEC_DEVICE_TOKEN;
+const char* WEB_USER        = SAFE_ELEC_WEB_USER;
+const char* WEB_PASS        = SAFE_ELEC_WEB_PASS;
 
 const char* CIRCUIT_NAMES[6] = {
   "ไฟหน้าร้านใต้กันสาด",
@@ -2111,7 +2111,7 @@ void setup() {
 
   connectProvisionedWiFi();
 
-  if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32) Serial.println("[WEB] ⚠️ device credential unavailable; protected local controls remain locked.");
+  if (strcmp(WEB_PASS, "CHANGE_ME_NOW") == 0) Serial.println("[WEB] ⚠️ local admin password placeholder detected; use JARVIS management only.");
 
   server.on("/wifi", HTTP_GET, handleWifiSetupPage);
   server.on("/wifi", HTTP_POST, handleWifiSetupSave);
