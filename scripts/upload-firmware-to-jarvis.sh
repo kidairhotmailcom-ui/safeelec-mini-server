@@ -6,12 +6,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build/shared}"
 API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
-UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/upload"
+UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
 
-if [[ -z "${OWNER_ACCESS_TOKEN:-}" || "${#OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
-  echo "ERROR: OWNER_ACCESS_TOKEN must be configured as a protected Buildkite secret." >&2
+if [[ -z "${JARVIS_BUILDKITE_OIDC_TOKEN:-}" || "${#JARVIS_BUILDKITE_OIDC_TOKEN}" -lt 100 ]]; then
+  echo "ERROR: JARVIS Buildkite OIDC identity is missing; request a fresh token in the trusted upload step." >&2
   exit 1
 fi
+
+echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
 
 upload_one() {
   local role="$1"
@@ -44,7 +46,7 @@ PY
   curl --fail --silent --show-error \
     --connect-timeout 15 --max-time 180 \
     --request POST \
-    --header "Authorization: Bearer ${OWNER_ACCESS_TOKEN}" \
+    --header "Authorization: Bearer ${JARVIS_BUILDKITE_OIDC_TOKEN}" \
     --header "Content-Type: application/octet-stream" \
     --header "X-Firmware-Version: $version" \
     --header "X-Firmware-Device-Id: $device_id" \
@@ -67,6 +69,7 @@ checks = {
     "sha256": payload.get("firmware_sha256") == expected_hash,
     "private_storage": payload.get("storage_private") is True,
     "audit": payload.get("audit_logged") is True,
+    "no_device_flash": payload.get("no_device_flash") is True,
 }
 failed = [key for key, passed in checks.items() if not passed]
 if failed:
@@ -75,7 +78,9 @@ print(f"JARVIS_STAGED: {role} {version} sha256={expected_hash} path={payload.get
 PY
 }
 
+# Always stage both signed-update artifacts. JARVIS Command Center is the only
+# place where the owner selects a device and explicitly issues OTA authorization.
 upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
 upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
 
-echo "PASS: MAIN and BACKUP firmware uploaded and staged in JARVIS Private Storage."
+echo "PASS: BACKUP and MASTER firmware images uploaded to JARVIS Private Storage; no device was flashed."
