@@ -46,7 +46,8 @@ build_sketch() {
   local DEVICE_TOKEN WEB_USER WEB_PASS
   local sketch="$ROOT/firmware-source/$folder"
   local secrets="$sketch/secrets.h"
-  local build_path="$BUILD_DIR/shared"
+  local build_path="$BUILD_DIR/$folder"
+  local artifact_dir="$BUILD_DIR/shared"
 
   if [ -e "$secrets" ]; then
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
@@ -96,7 +97,7 @@ for name, value in required.items():
 lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
 pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PYSECRETS
-  mkdir -p "$build_path"
+  mkdir -p "$build_path" "$artifact_dir"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
   "$CLI" compile \
     --fqbn "$FQBN" \
@@ -105,6 +106,7 @@ PYSECRETS
     --build-property "compiler.cpp.extra_flags=-DIS_MAIN_DEVICE=$role_define" \
     "$sketch"
   test -s "$build_path/$(basename "$sketch").ino.bin"
+  cp "$build_path/$(basename "$sketch").ino.bin" "$artifact_dir/"
   rm -f "$secrets"
 }
 
