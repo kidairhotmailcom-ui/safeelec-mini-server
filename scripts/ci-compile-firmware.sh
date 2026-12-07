@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_DIR="${TMPDIR:-/tmp}/arduino-cli-safe-elec"
 BUILD_DIR="${TMPDIR:-/tmp}/safe-elec-firmware-build"
 ESP32_INDEX="https://espressif.github.io/arduino-esp32/package_esp32_index.json"
-FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc"
+FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc"
 
 mkdir -p "$CLI_DIR" "$BUILD_DIR"
 if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
