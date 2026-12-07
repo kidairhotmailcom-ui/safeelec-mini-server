@@ -35,16 +35,16 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn("SAFE_ELEC_WIFI_PASS", COMPILE + PIPELINE)
         self.assertNotIn("OWNER_ACCESS_TOKEN", COMPILE + UPLOAD + PIPELINE)
 
-    def test_buildkite_validates_compiles_then_runs_separate_oidc_storage_upload(self):
+    def test_buildkite_validates_then_compiles_and_oidc_stages_on_trusted_main(self):
         self.assertIn('key: "python-validation"', PIPELINE)
         self.assertIn('key: "firmware-compile-pr"', PIPELINE)
         self.assertIn('key: "firmware-compile"', PIPELINE)
         self.assertIn("buildkite-agent artifact upload", PIPELINE)
         self.assertIn("SHA256SUMS", PIPELINE)
-        self.assertIn('key: "jarvis-firmware-upload"', PIPELINE)
-        self.assertIn('depends_on: "firmware-compile"', PIPELINE)
-        self.assertIn("buildkite-agent artifact download", PIPELINE)
         self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
+        self.assertIn('if: build.pull_request.id == null && build.branch == "main"', PIPELINE)
+        self.assertNotIn('key: "jarvis-firmware-upload"', PIPELINE)
+        self.assertNotIn("buildkite-agent artifact download", PIPELINE)
         self.assertNotIn("secrets:", PIPELINE)
 
     def test_upload_requires_trusted_main_commit_identity(self):
