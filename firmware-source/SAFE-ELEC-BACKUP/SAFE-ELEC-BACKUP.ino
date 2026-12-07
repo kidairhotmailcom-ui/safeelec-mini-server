@@ -378,7 +378,26 @@ void startWifiProvisioningAP(){
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
 void handleWifiSetupPage(){if(!authorizeWifiSetup())return;String h="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='font-family:sans-serif;max-width:520px;margin:30px auto;padding:16px'><h2>SAFE-ELEC Wi-Fi setup</h2><p>Credentials stay on this device and are not sent to the server.</p><form method='POST' action='/wifi'><label>Wi-Fi SSID</label><br><input name='ssid' maxlength='32' required style='width:100%;padding:10px' ><br><br><label>Wi-Fi password</label><br><input name='pass' type='password' maxlength='63' style='width:100%;padding:10px'><br><small>Leave blank only for an open network.</small><br><br><button type='submit'>Save and connect</button></form></body></html>";server.send(200,"text/html; charset=utf-8",h);}
-void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait 30 seconds.</h3>");WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());}
+bool wifiSetupConnectPending = false;
+unsigned long wifiSetupConnectStartedAt = 0;
+void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());wifiSetupConnectPending=true;wifiSetupConnectStartedAt=millis();server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait up to 45 seconds. Setup access stays available until connection succeeds.</h3>");}
+void wifiProvisioningTick(){
+  if(!wifiSetupConnectPending)return;
+  if(WiFi.status()==WL_CONNECTED && WiFi.localIP()!=IPAddress(0,0,0,0)){
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    provisioningApActive=false;
+    wifiSetupConnectPending=false;
+    Serial.printf("[WiFi-SETUP] Router connected; setup AP closed; DHCP IP: %s\n",WiFi.localIP().toString().c_str());
+    return;
+  }
+  if(millis()-wifiSetupConnectStartedAt>=45000UL){
+    WiFi.disconnect(false,false);
+    WiFi.mode(WIFI_AP);
+    wifiSetupConnectPending=false;
+    Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
+  }
+}
 void connectProvisionedWiFi(){WiFi.persistent(false);WiFi.setAutoReconnect(true);loadWifiCredentials();if(!wifiCredentialsLoaded){Serial.println("[WiFi] No local site credentials; provisioning required");startWifiProvisioningAP();return;}WiFi.mode(WIFI_STA);Serial.println("[WiFi] Connecting with device-local credentials");WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());for(int i=0;i<40;i++){if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0))break;delay(500);}if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0)){Serial.printf("[WiFi] Connected; DHCP IP: %s\n",WiFi.localIP().toString().c_str());syncTimeFromNTP();}else{Serial.println("[WiFi] Site network unavailable; starting protected setup AP");startWifiProvisioningAP();}}
 
 
@@ -2191,6 +2210,7 @@ void loop() {
   ntpTick();
   monitorSystem();
   server.handleClient();
+  wifiProvisioningTick();
   readButtons();
   applyPendingCommands();
   checkTimerSchedule();
