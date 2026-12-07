@@ -43,7 +43,7 @@ build_sketch() {
   local role="$1"
   local folder="$2"
   local role_define="$3"
-  local DEVICE_TOKEN WEB_USER WEB_PASS
+  local DEVICE_TOKEN WEB_USER WEB_PASS SETUP_AP_PASSWORD
   local sketch="$ROOT/firmware-source/$folder"
   local secrets="$sketch/secrets.h"
   local build_path="$BUILD_DIR/$folder"
@@ -61,12 +61,14 @@ build_sketch() {
     DEVICE_TOKEN="${SAFE_ELEC_MASTER_DEVICE_TOKEN:-}"
     WEB_USER="${SAFE_ELEC_MASTER_WEB_USER:-}"
     WEB_PASS="${SAFE_ELEC_MASTER_WEB_PASS:-}"
+    SETUP_AP_PASSWORD="${SAFE_ELEC_MASTER_SETUP_AP_PASSWORD:-}"
   else
     CREATED_BACKUP_SECRETS=1
     TOKEN_ENV_NAME="SAFE_ELEC_BACKUP_DEVICE_TOKEN"
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
     WEB_USER="${SAFE_ELEC_BACKUP_WEB_USER:-}"
     WEB_PASS="${SAFE_ELEC_BACKUP_WEB_PASS:-}"
+    SETUP_AP_PASSWORD="${SAFE_ELEC_BACKUP_SETUP_AP_PASSWORD:-}"
   fi
   if [ -z "$DEVICE_TOKEN" ] || [ "${#DEVICE_TOKEN}" -lt 32 ]; then
     echo "Missing or invalid JARVIS Vault credential for $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
@@ -76,7 +78,11 @@ build_sketch() {
     echo "Missing or invalid JARVIS Vault local web-admin credential for $role." >&2
     exit 1
   fi
-  export DEVICE_TOKEN WEB_USER WEB_PASS
+  if [ -z "$SETUP_AP_PASSWORD" ] || [ "${#SETUP_AP_PASSWORD}" -lt 24 ]; then
+    echo "Missing or invalid JARVIS Vault setup AP credential for $role." >&2
+    exit 1
+  fi
+  export DEVICE_TOKEN WEB_USER WEB_PASS SETUP_AP_PASSWORD
 
   python3 - "$secrets" <<'PYSECRETS'
 import json, os, pathlib, sys
@@ -84,11 +90,12 @@ required = {
     "SAFE_ELEC_DEVICE_TOKEN": os.environ.get("DEVICE_TOKEN", ""),
     "SAFE_ELEC_WEB_USER": os.environ.get("WEB_USER", ""),
     "SAFE_ELEC_WEB_PASS": os.environ.get("WEB_PASS", ""),
+    "SAFE_ELEC_SETUP_AP_PASSWORD": os.environ.get("SETUP_AP_PASSWORD", ""),
 }
 missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
 if missing:
     raise SystemExit("Missing JARVIS Vault firmware credentials: " + ", ".join(missing))
-if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(required["SAFE_ELEC_WEB_PASS"]) < 32:
+if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(required["SAFE_ELEC_WEB_PASS"]) < 32 or len(required["SAFE_ELEC_SETUP_AP_PASSWORD"]) < 24:
     raise SystemExit("SAFE-ELEC device and web-admin credentials must be at least 32 characters")
 lines = ["#pragma once"]
 for name, value in required.items():
