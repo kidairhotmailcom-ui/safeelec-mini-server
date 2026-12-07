@@ -3,26 +3,37 @@ steps:
     key: "python-validation"
     command: |
       set -euo pipefail
-
       python3 --version
       python3 -m pip install --disable-pip-version-check --target "$PWD/.python-packages" -r requirements.txt
-
       export PYTHONPATH="$PWD/.python-packages"
       python3 -c "import flask; print('Flask:', flask.__version__)"
-
       python3 -m compileall -q main.py tests
       python3 -m unittest discover -s tests -p "test_*.py" -v
+      echo "PASS: Python validation and unit tests completed."
 
-      echo "== Compile SAFE-ELEC MASTER and BACKUP firmware =="
+  - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
+    key: "firmware-compile"
+    depends_on: "python-validation"
+    command: |
+      set -euo pipefail
       bash scripts/ci-compile-firmware.sh
-      bash -n scripts/upload-firmware-to-jarvis.sh
-
-      if [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
-        echo "== Upload validated MAIN and BACKUP firmware to JARVIS Private Storage =="
-        bash scripts/upload-firmware-to-jarvis.sh
-      else
-        echo "PR build: firmware upload is intentionally skipped until merge to main."
-      fi
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
+      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
+      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
+      buildkite-agent artifact upload "/tmp/safe-elec-firmware-build/shared/*.ino.bin"
+      echo "PASS: MASTER and BACKUP binaries compiled and saved as Buildkite artifacts."
     timeout_in_minutes: 30
+
+  - label: ":cloud: Stage BACKUP then MASTER in JARVIS Private Storage"
+    key: "jarvis-firmware-upload"
+    depends_on: "firmware-compile"
+    if: build.branch == "main"
+    command: |
+      set -euo pipefail
+      mkdir -p "/tmp/safe-elec-firmware-build/shared"
+      buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
+      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
+      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
+      bash -n scripts/upload-firmware-to-jarvis.sh
+      bash scripts/upload-firmware-to-jarvis.sh
+      echo "PASS: JARVIS verified BACKUP and MASTER staging."
+    timeout_in_minutes: 10
