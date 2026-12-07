@@ -1,8 +1,13 @@
 import hashlib
+import pathlib
 import unittest
 from unittest.mock import patch
 
 import main
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MAIN_SOURCE = (ROOT / "main.py").read_text(encoding="utf-8")
 
 
 class DualDeviceCredentialTests(unittest.TestCase):
@@ -29,6 +34,35 @@ class DualDeviceCredentialTests(unittest.TestCase):
             self.assertFalse(main._safe_elec_token_valid("SAFE-001", token))
         with patch.object(main, "_safe_elec_device_record", return_value=None):
             self.assertFalse(main._safe_elec_token_valid("SAFE-001", token))
+
+    def test_only_jarvis_hash_sync_payloads_for_the_two_registered_devices_are_accepted(self):
+        digest = "a" * 64
+        payload, error = main.validate_jarvis_credential_sync_payload({
+            "device_id": "SAFE-001",
+            "token_hash": digest,
+            "previous_token_hash": "b" * 64,
+            "is_active": True,
+        })
+        self.assertIsNone(error)
+        self.assertEqual(payload["device_id"], "SAFE-001")
+        self.assertEqual(payload["token_hash"], digest)
+
+    def test_jarvis_hash_sync_rejects_unknown_devices_malformed_hashes_and_non_boolean_status(self):
+        base = {"device_id": "SAFE-001", "token_hash": "a" * 64, "is_active": True}
+        for change, expected in [
+            ({"device_id": "SAFE-999"}, "INVALID_SAFE_ELEC_DEVICE"),
+            ({"token_hash": "not-a-hash"}, "INVALID_DEVICE_TOKEN_HASH"),
+            ({"previous_token_hash": "bad"}, "INVALID_PREVIOUS_DEVICE_TOKEN_HASH"),
+            ({"is_active": "true"}, "INVALID_DEVICE_CREDENTIAL_STATUS"),
+        ]:
+            payload, error = main.validate_jarvis_credential_sync_payload({**base, **change})
+            self.assertIsNone(payload)
+            self.assertEqual(error, expected)
+
+    def test_safe_elec_does_not_accept_a_separate_environment_token_registry(self):
+        self.assertNotIn("DEVICE_TOKENS_JSON", MAIN_SOURCE)
+        self.assertNotIn("DEVICE_TOKENS.get(", MAIN_SOURCE)
+        self.assertIn("/api/jarvis/v1/device-credentials/sync", MAIN_SOURCE)
 
 
 if __name__ == "__main__":
