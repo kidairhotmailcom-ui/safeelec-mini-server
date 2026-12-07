@@ -9,9 +9,23 @@ API_BASE="${API_BASE%/}"
 UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/upload"
 
 if [[ -z "${OWNER_ACCESS_TOKEN:-}" || "${#OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
-  echo "ERROR: OWNER_ACCESS_TOKEN must be configured as a protected Buildkite secret." >&2
+  echo "ERROR: Central JARVIS owner credential is unavailable in this protected Buildkite step." >&2
   exit 1
 fi
+
+if ! command -v buildkite-agent >/dev/null 2>&1; then
+  echo "ERROR: device selection must come from the Buildkite central selection step." >&2
+  exit 1
+fi
+TARGET="$(buildkite-agent meta-data get firmware_target)"
+case "$TARGET" in
+  MASTER|BACKUP|BOTH) ;;
+  *)
+    echo "ERROR: invalid firmware target selection; choose MASTER, BACKUP, or BOTH." >&2
+    exit 1
+    ;;
+esac
+echo "Selected firmware target: $TARGET"
 
 upload_one() {
   local role="$1"
@@ -75,7 +89,13 @@ print(f"JARVIS_STAGED: {role} {version} sha256={expected_hash} path={payload.get
 PY
 }
 
-upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+# Keep BACKUP-first ordering when BOTH is selected. Single-device selection
+# stages only that device and never uploads the other artifact.
+if [[ "$TARGET" == "BACKUP" || "$TARGET" == "BOTH" ]]; then
+  upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+fi
+if [[ "$TARGET" == "MASTER" || "$TARGET" == "BOTH" ]]; then
+  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+fi
 
-echo "PASS: MAIN and BACKUP firmware uploaded and staged in JARVIS Private Storage."
+echo "PASS: selected firmware target(s) uploaded and verified in JARVIS Private Storage."
