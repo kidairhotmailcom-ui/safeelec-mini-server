@@ -79,7 +79,7 @@ for key in ("master_device_token", "backup_device_token",
     if not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_"):
         raise SystemExit("JARVIS Vault response is missing a required credential field")
 for key in ("master_device_token", "backup_device_token",
-            "master_web_password", "backup_web_password"):
+            "master_web_password", "backup_web_password", "master_setup_ap_password", "backup_setup_ap_password"):
     if len(data[key]) < 32:
         raise SystemExit("JARVIS Vault returned a credential below the required strength")
 PYVALIDATE
@@ -115,6 +115,7 @@ if mode == "pr":
         "SAFE_ELEC_DEVICE_TOKEN": ("PR_ONLY_" + suffix + "_device_token_").ljust(48, "x"),
         "SAFE_ELEC_WEB_USER": "pr-validation",
         "SAFE_ELEC_WEB_PASS": ("PR_ONLY_" + suffix + "_web_password_").ljust(48, "y"),
+        "SAFE_ELEC_SETUP_AP_PASSWORD": ("PR_ONLY_" + suffix + "_setup_ap_").ljust(32, "z"),
     }
 else:
     data = json.loads(pathlib.Path(credentials_path).read_text(encoding="utf-8"))
@@ -123,11 +124,12 @@ else:
         "SAFE_ELEC_DEVICE_TOKEN": data[prefix + "_device_token"],
         "SAFE_ELEC_WEB_USER": data[prefix + "_web_user"],
         "SAFE_ELEC_WEB_PASS": data[prefix + "_web_password"],
+        "SAFE_ELEC_SETUP_AP_PASSWORD": data[prefix + "_setup_ap_password"],
     }
 if any(not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_")
        for value in values.values()):
     raise SystemExit("JARVIS Vault returned incomplete compile credentials")
-if len(values["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(values["SAFE_ELEC_WEB_PASS"]) < 32:
+if len(values["SAFE_ELEC_DEVICE_TOKEN"]) < 32 or len(values["SAFE_ELEC_WEB_PASS"]) < 32 or len(values["SAFE_ELEC_SETUP_AP_PASSWORD"]) < 24:
     raise SystemExit("JARVIS compile credentials do not meet minimum strength")
 lines = ["#pragma once"]
 for name, value in values.items():
