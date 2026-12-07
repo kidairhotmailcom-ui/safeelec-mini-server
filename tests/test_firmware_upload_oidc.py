@@ -47,6 +47,13 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
         self.assertNotIn("secrets:", PIPELINE)
 
+    def test_upload_requires_trusted_main_commit_identity(self):
+        self.assertIn('BUILDKITE_BRANCH', UPLOAD)
+        self.assertIn('!= "main"', UPLOAD)
+        self.assertIn('BUILDKITE_COMMIT', UPLOAD)
+        self.assertIn('[0-9a-fA-F]{40,64}', UPLOAD)
+        self.assertNotIn('X-Source-Commit: ${BUILDKITE_COMMIT:-unknown}', UPLOAD)
+
     def test_master_only_test_mode_is_explicit_and_does_not_change_production_backup_first(self):
         self.assertIn("SAFE_ELEC_UPLOAD_MODE", UPLOAD)
         self.assertIn("master-only-test", UPLOAD)
