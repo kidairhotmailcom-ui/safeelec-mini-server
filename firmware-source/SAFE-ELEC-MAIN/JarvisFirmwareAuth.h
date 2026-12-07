@@ -222,6 +222,9 @@ static bool jarvisFirmwareDownloadAndInstall(
     jarvisFirmwareFail(updateId, "HTTPS_BEGIN_FAILED", false);
     return false;
   }
+  // The SAFE-ELEC download proxy authenticates each device request.
+  // Use the same per-device token already used for pending/claim/status.
+  http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
 
   const int responseCode = http.GET();
   const int contentLength = http.getSize();
