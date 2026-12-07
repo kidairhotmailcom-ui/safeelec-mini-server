@@ -707,7 +707,7 @@ def trigger_alert(dev):
             target=_send_alert_channels,
             args=(dev, subject, message),
             name=f"safeelec-alert-{dev['device_id']}",
-            daemon=True,
+            daemon=False,
         ).start()
     except Exception:
         dev["_alert_sending"] = False
@@ -1971,8 +1971,8 @@ h1{text-align:center;color:#6cf;margin-bottom:4px}
               <input class="zone-label-input" data-zone="{{ zone }}" value="" maxlength="80" placeholder="ลูกค้ากรอกชื่อโซน">
               <button class="save-zone-label" type="button" data-zone="{{ zone }}">บันทึกชื่อโซน</button>
               <div>สถานะรีเลย์: {% if actual is sameas true %}ON{% elif actual is sameas false %}OFF{% else %}รอข้อมูล{% endif %}</div>
-              <div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',true,this)">ON</button>
-              <button class="relay-btn off" type="button" onclick="setRelay('{{ device.get('device_id', '') }}','{{ zone }}',false,this)">OFF</button></div>
+              <div class="relay-actions"><button class="relay-btn on" type="button" data-device-id="{{ device.get('device_id', '')|e }}" data-zone="{{ zone }}" data-state="true">ON</button>
+              <button class="relay-btn off" type="button" data-device-id="{{ device.get('device_id', '')|e }}" data-zone="{{ zone }}" data-state="false">OFF</button></div>
             </div>
           {% endfor %}
         </div>
@@ -2165,8 +2165,8 @@ function render(list){
               const command=desired===true?'ON':desired===false?'OFF':'รอข้อมูล';
               const zoneName=zoneLabelsByCustomer[d.customer_id]?.[zone]||'';
               return '<div class="item" style="border:1px solid #64748b;border-radius:8px;padding:8px;"><b>'+zone.toUpperCase()+'</b><br><input class="zone-label-input" data-zone="'+zone+'" maxlength="80" placeholder="ลูกค้ากรอกชื่อโซน" value="'+escapeHtml(zoneName)+'"><button class="save-zone-label" type="button" data-zone="'+zone+'">บันทึกชื่อโซน</button><br><small>ชื่อโซน: '+escapeHtml(zoneName||'ยังไม่ได้ตั้งชื่อ')+'<br>คำสั่งหน้าเว็บ: '+command+'<br>สถานะรีเลย์: '+label+'</small><br>' +
-                '<div class="relay-actions"><button class="relay-btn on" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',true,this)">ON</button>' +
-                '<button class="relay-btn off" type="button" onclick="setRelay(\\''+d.device_id+'\\',\\''+zone+'\\',false,this)">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
+                '<div class="relay-actions"><button class="relay-btn on" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="true">ON</button>' +
+                '<button class="relay-btn off" type="button" data-device-id="'+escapeHtml(d.device_id)+'" data-zone="'+zone+'" data-state="false">OFF</button></div><div class="relay-status">รอการยืนยันสถานะจากบอร์ด</div></div>';
             }).join('')}
           </div>
           <b>📊 ตรวจสอบอุปกรณ์วัด</b>
@@ -2287,9 +2287,22 @@ window.addEventListener('unhandledrejection', function(event) {
 });
 const searchInput = document.getElementById('q');
 if (searchInput) searchInput.addEventListener('input', applyFilterAndRender);
-document.getElementById('list').addEventListener('click', event=>{
-  const button=event.target.closest('.save-zone-label');
-  if(button) saveZoneLabel(button);
+const deviceList = document.getElementById('list');
+if (deviceList) deviceList.addEventListener('click', event => {
+  const relayButton = event.target.closest('.relay-btn');
+  if (relayButton && deviceList.contains(relayButton)) {
+    event.preventDefault();
+    if (relayButton.disabled) return;
+    setRelay(
+      relayButton.dataset.deviceId,
+      relayButton.dataset.zone,
+      relayButton.dataset.state === 'true',
+      relayButton
+    );
+    return;
+  }
+  const labelButton = event.target.closest('.save-zone-label');
+  if (labelButton && deviceList.contains(labelButton)) saveZoneLabel(labelButton);
 });
 load();
 setInterval(load, 10000);

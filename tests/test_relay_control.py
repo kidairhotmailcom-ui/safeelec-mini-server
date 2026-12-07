@@ -135,6 +135,13 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         self.assertIn("setRelay(", html)
+        self.assertIn('data-device-id="SAFE-001"', html)
+        self.assertIn('data-state="true"', html)
+        self.assertIn('data-state="false"', html)
+        self.assertIn("relayButton.dataset.deviceId", html)
+        self.assertIn("relayButton.dataset.zone", html)
+        self.assertIn("relayButton.dataset.state === 'true'", html)
+        self.assertNotIn('onclick="setRelay(', html)
         self.assertNotIn("toggleRelay(", html)
         self.assertNotIn("UNKNOWN", html)
         self.assertNotIn("Firmware", html)
@@ -258,6 +265,18 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(patch_request.call_count, 1)
         self.assertEqual(patch_request.call_args.kwargs["params"]["id"], "eq.match")
         self.assertEqual(patch_request.call_args.kwargs["json"]["status"], "acknowledged")
+
+
+    def test_alert_worker_is_not_abandoned_during_interpreter_shutdown(self):
+        device = {"device_id": "SAFE-001", "alert_level": "offline"}
+        worker = type("Worker", (), {"start": lambda self: None})()
+        with patch.object(main, "should_send_alert", return_value=True), \
+             patch.object(main, "build_alert_message", return_value="alert"), \
+             patch.object(main.threading, "Thread", return_value=worker) as thread_factory:
+            main.trigger_alert(device)
+
+        self.assertFalse(thread_factory.call_args.kwargs["daemon"])
+        self.assertTrue(device["_alert_sending"])
 
 if __name__ == "__main__":
     unittest.main()
