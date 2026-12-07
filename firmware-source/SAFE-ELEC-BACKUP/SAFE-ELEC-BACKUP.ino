@@ -69,6 +69,7 @@ void checkPIRSensor();
 void checkCloudCommand();
 void initBackupSystem();
 void sendHeartbeat();
+bool requireAuth();
 void checkHeartbeat();
 void switchToBackup();
 void restoreToMain();
