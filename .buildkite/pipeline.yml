@@ -11,7 +11,7 @@ steps:
       python3 -m unittest discover -s tests -p "test_*.py" -v
       echo "PASS: Python validation and unit tests completed."
 
-  # Protected firmware credentials are injected only on the trusted main branch.
+  # Device identity tokens remain protected CI inputs. JARVIS is the only OTA approval authority.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
     key: "firmware-compile"
     depends_on: "python-validation"
@@ -19,8 +19,6 @@ steps:
     secrets:
       - SAFE_ELEC_MASTER_DEVICE_TOKEN
       - SAFE_ELEC_BACKUP_DEVICE_TOKEN
-      - SAFE_ELEC_WEB_USER
-      - SAFE_ELEC_WEB_PASS
     command: |
       set -euo pipefail
       bash scripts/ci-compile-firmware.sh
@@ -30,25 +28,10 @@ steps:
       echo "PASS: MASTER and BACKUP binaries compiled and saved as Buildkite artifacts."
     timeout_in_minutes: 30
 
-  - block: ":radio_button: Select firmware device to upload"
-    key: "firmware-target-selection"
-    depends_on: "firmware-compile"
-    if: build.branch == "main"
-    fields:
-      - select: "Choose device"
-        key: "firmware_target"
-        required: true
-        options:
-          - label: "MASTER — SAFE-001 only"
-            value: "MASTER"
-          - label: "BACKUP — SAFE-001-BAK only"
-            value: "BACKUP"
-          - label: "BOTH — BACKUP first, then MASTER"
-            value: "BOTH"
-
-  - label: ":cloud: Upload selected firmware to JARVIS Private Storage"
+  # Stage both images in JARVIS. Device selection and signed OTA approval are JARVIS-only.
+  - label: ":cloud: Stage both firmware images in JARVIS Private Storage"
     key: "jarvis-firmware-upload"
-    depends_on: "firmware-target-selection"
+    depends_on: "firmware-compile"
     if: build.branch == "main"
     secrets:
       - OWNER_ACCESS_TOKEN
@@ -56,17 +39,7 @@ steps:
       set -euo pipefail
       mkdir -p "/tmp/safe-elec-firmware-build/shared"
       buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
-      TARGET="$(buildkite-agent meta-data get firmware_target)"
-      case "$TARGET" in
-        MASTER) test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin" ;;
-        BACKUP) test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin" ;;
-        BOTH)
-          test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
-          test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
-          ;;
-        *) echo "Invalid selected firmware target" >&2; exit 1 ;;
-      esac
       bash -n scripts/upload-firmware-to-jarvis.sh
       bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: selected firmware target(s) verified in JARVIS Private Storage."
+      echo "PASS: BACKUP and MASTER firmware artifacts staged in JARVIS Private Storage."
     timeout_in_minutes: 10
