@@ -51,8 +51,8 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
-  # Inject only the role-scoped device identity token. Local admin authentication
-  # reuses this protected per-device credential; customer Wi-Fi stays in device NVS.
+  # Inject only the role-scoped device identity token fetched ephemerally from JARVIS Vault
+  # after Buildkite OIDC validation. Customer Wi-Fi stays in device NVS.
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
     TOKEN_ENV_NAME="SAFE_ELEC_MASTER_DEVICE_TOKEN"
@@ -63,7 +63,7 @@ build_sketch() {
     DEVICE_TOKEN="${SAFE_ELEC_BACKUP_DEVICE_TOKEN:-}"
   fi
   if [ -z "$DEVICE_TOKEN" ] || [ "${#DEVICE_TOKEN}" -lt 32 ]; then
-    echo "Missing or invalid protected Buildkite secret: $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
+    echo "Missing or invalid JARVIS Vault credential for $TOKEN_ENV_NAME (expected at least 32 characters)." >&2
     exit 1
   fi
   export DEVICE_TOKEN
@@ -75,7 +75,7 @@ required = {
 }
 missing = [name for name, value in required.items() if not value or value.startswith("REPLACE_WITH_")]
 if missing:
-    raise SystemExit("Missing protected Buildkite firmware variables: " + ", ".join(missing))
+    raise SystemExit("Missing JARVIS Vault firmware credential: " + ", ".join(missing))
 if len(required["SAFE_ELEC_DEVICE_TOKEN"]) < 32:
     raise SystemExit("Role-specific SAFE-ELEC device token must be at least 32 characters")
 lines = ["#pragma once"]
