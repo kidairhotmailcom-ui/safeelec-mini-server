@@ -23,15 +23,19 @@ fi
 CREATED_MAIN_SECRETS=0
 CREATED_BACKUP_SECRETS=0
 cleanup() {
+  # Never leave Vault-derived headers, JSON credentials, or compiled object/ELF
+  # files behind, including when Arduino compilation fails midway.
   if [ "$CREATED_MAIN_SECRETS" -eq 1 ]; then
     rm -f "$ROOT/firmware-source/SAFE-ELEC-MAIN/secrets.h"
   fi
   if [ "$CREATED_BACKUP_SECRETS" -eq 1 ]; then
     rm -f "$ROOT/firmware-source/SAFE-ELEC-BACKUP/secrets.h"
   fi
+  rm -rf "$BUILD_DIR/SAFE-ELEC-MAIN" "$BUILD_DIR/SAFE-ELEC-BACKUP"
   if [ -n "$CREDENTIALS_FILE" ]; then
     rm -f "$CREDENTIALS_FILE"
   fi
+  unset OIDC_TOKEN
 }
 trap cleanup EXIT
 
