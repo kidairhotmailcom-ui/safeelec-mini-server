@@ -750,6 +750,7 @@ String urlEncode(const String& s) {
 void cloudResult(bool ok, const char* what);
 
 void lineNotifySendNow(const AlertMsg& m) {
+  if (!LINE_TOKEN || LINE_TOKEN[0] == '\0' || strcmp(LINE_TOKEN, "REPLACE_WITH_NEW_TOKEN") == 0) return;
   if (WiFi.status() != WL_CONNECTED) return;
   if (strcmp(LINE_TOKEN, "REPLACE_WITH_NEW_TOKEN") == 0) return;   // ยังไม่ตั้งโทเคนใหม่
   HTTPClient http;
