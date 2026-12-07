@@ -13,19 +13,7 @@ if [[ -z "${OWNER_ACCESS_TOKEN:-}" || "${#OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
   exit 1
 fi
 
-if ! command -v buildkite-agent >/dev/null 2>&1; then
-  echo "ERROR: device selection must come from the Buildkite central selection step." >&2
-  exit 1
-fi
-TARGET="$(buildkite-agent meta-data get firmware_target)"
-case "$TARGET" in
-  MASTER|BACKUP|BOTH) ;;
-  *)
-    echo "ERROR: invalid firmware target selection; choose MASTER, BACKUP, or BOTH." >&2
-    exit 1
-    ;;
-esac
-echo "Selected firmware target: $TARGET"
+echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
 
 upload_one() {
   local role="$1"
@@ -89,13 +77,9 @@ print(f"JARVIS_STAGED: {role} {version} sha256={expected_hash} path={payload.get
 PY
 }
 
-# Keep BACKUP-first ordering when BOTH is selected. Single-device selection
-# stages only that device and never uploads the other artifact.
-if [[ "$TARGET" == "BACKUP" || "$TARGET" == "BOTH" ]]; then
-  upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-fi
-if [[ "$TARGET" == "MASTER" || "$TARGET" == "BOTH" ]]; then
-  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
-fi
+# Always stage both signed-update artifacts. JARVIS Command Center is the only
+# place where the owner selects a device and explicitly issues OTA authorization.
+upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
 
-echo "PASS: selected firmware target(s) uploaded and verified in JARVIS Private Storage."
+echo "PASS: BACKUP and MASTER firmware images uploaded to JARVIS Private Storage; no device was flashed."
