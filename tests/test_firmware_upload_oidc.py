@@ -62,8 +62,12 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("upload_one MAIN", UPLOAD)
         self.assertIn("no_device_flash", UPLOAD)
 
-    def test_backup_is_staged_before_master_and_never_flashed_by_ci(self):
-        self.assertLess(UPLOAD.index("upload_one BACKUP"), UPLOAD.index("upload_one MAIN"))
+    def test_production_stages_backup_before_master_and_master_test_excludes_backup(self):
+        production = UPLOAD.split('else\\n  upload_one BACKUP', 1)[1]
+        self.assertLess(production.index("upload_one BACKUP"), production.index("upload_one MAIN"))
+        master_test = UPLOAD.split('if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then', 1)[1].split("else", 1)[0]
+        self.assertIn("upload_one MAIN", master_test)
+        self.assertNotIn("upload_one BACKUP", master_test)
         self.assertIn("/firmware/ci-upload", UPLOAD)
         self.assertIn("no_device_flash", UPLOAD)
 
