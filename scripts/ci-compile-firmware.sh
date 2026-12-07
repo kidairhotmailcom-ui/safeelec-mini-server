@@ -66,23 +66,7 @@ elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
     exit 1
   fi
   unset OIDC_TOKEN
-  python3 - "$CREDENTIALS_FILE" <<'PYVALIDATE'
-import json, pathlib, sys
-data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert data.get("ok") is True, "JARVIS did not approve credential delivery"
-assert data.get("credential_authority") == "jarvis_vault", "device credential authority mismatch"
-assert data.get("web_credential_authority") == "jarvis_vault", "web credential authority mismatch"
-for key in ("master_device_token", "backup_device_token",
-            "master_web_user", "master_web_password",
-            "backup_web_user", "backup_web_password"):
-    value = data.get(key)
-    if not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_"):
-        raise SystemExit("JARVIS Vault response is missing a required credential field")
-for key in ("master_device_token", "backup_device_token",
-            "master_web_password", "backup_web_password", "master_setup_ap_password", "backup_setup_ap_password"):
-    if len(data[key]) < 32:
-        raise SystemExit("JARVIS Vault returned a credential below the required strength")
-PYVALIDATE
+  python3 "$ROOT/scripts/validate-jarvis-firmware-credentials.py" "$CREDENTIALS_FILE"
 else
   echo "Refusing firmware compilation outside a Buildkite PR validation or trusted main build." >&2
   exit 1
