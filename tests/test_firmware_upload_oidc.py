@@ -33,12 +33,14 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn("SAFE_ELEC_WIFI_PASS", COMPILE + PIPELINE)
         self.assertNotIn("OWNER_ACCESS_TOKEN", COMPILE + UPLOAD + PIPELINE)
 
-    def test_buildkite_has_separate_validation_compile_and_stage_steps(self):
+    def test_buildkite_validates_compiles_and_keeps_artifacts_without_private_storage_staging(self):
         self.assertIn('key: "python-validation"', PIPELINE)
         self.assertIn('key: "firmware-compile-pr"', PIPELINE)
         self.assertIn('key: "firmware-compile"', PIPELINE)
-        self.assertIn('key: "jarvis-firmware-upload"', PIPELINE)
-        self.assertIn("sha256sum", PIPELINE)
+        self.assertIn("buildkite-agent artifact upload", PIPELINE)
+        self.assertIn("SHA256SUMS", PIPELINE)
+        self.assertNotIn('key: "jarvis-firmware-upload"', PIPELINE)
+        self.assertNotIn("upload-firmware-to-jarvis.sh", PIPELINE)
         self.assertNotIn("secrets:", PIPELINE)
 
     def test_backup_is_staged_before_master_and_never_flashed_by_ci(self):
