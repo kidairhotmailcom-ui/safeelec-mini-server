@@ -15,6 +15,8 @@
 #include <DallasTemperature.h>
 #include <WiFi.h>
 #include <Preferences.h>
+#include <ctype.h>
+#include <esp_system.h>
 #include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <WebServer.h>
