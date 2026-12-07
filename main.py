@@ -1193,15 +1193,15 @@ def jarvis_sync_device_credentials():
         if not rows or rows[0].get("site_type") != expected_site_type:
             return jsonify({"ok": False, "error": "SAFE_ELEC_DEVICE_REGISTRY_MISMATCH"}), 409
 
-        response = requests.patch(
+        response = requests.post(
             f"{SUPABASE_URL}/rest/v1/safe_elec_device_credentials",
-            headers={**_db_headers(), "Prefer": "return=representation"},
-            params={"device_id": f"eq.{payload['device_id']}"},
+            headers={**_db_headers(), "Prefer": "resolution=merge-duplicates,return=representation"},
+            params={"on_conflict": "device_id"},
             json={
+                "device_id": payload["device_id"],
                 "token_hash": payload["token_hash"],
                 "previous_token_hash": payload["previous_token_hash"],
                 "is_active": payload["is_active"],
-                "rotated_at": _now_bangkok().isoformat(),
                 "updated_at": _now_bangkok().isoformat(),
             },
             timeout=8,
