@@ -237,7 +237,7 @@ class RelayControlTests(unittest.TestCase):
         self.assertNotIn("z2", body)
         self.assertEqual(get.call_args.kwargs["params"]["status"], "eq.pending")
         self.assertTrue(get.call_args.kwargs["params"]["created_at"].startswith("gte."))
-        self.assertEqual(get.call_args.kwargs["params"]["order"], "created_at.asc")
+        self.assertEqual(get.call_args.kwargs["params"]["order"], "created_at.desc")
 
     def test_memory_mode_command_queue_delivers_only_requested_zone(self):
         self.login()

@@ -2398,7 +2398,7 @@ def _load_next_safe_elec_relay_command(device_id, allow_on=True):
             "status": "eq.pending",
             "created_at": f"gte.{datetime.fromtimestamp(time.time() - SAFE_ELEC_RELAY_COMMAND_TTL_SECONDS, tz=timezone.utc).isoformat()}",
             "select": "id,command_payload,created_at",
-            "order": "created_at.asc",
+            "order": "created_at.desc",
             "limit": "100",
         },
         timeout=5,
