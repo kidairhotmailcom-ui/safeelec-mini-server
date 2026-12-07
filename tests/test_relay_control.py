@@ -11,15 +11,18 @@ class RelayControlTests(unittest.TestCase):
         self.client = main.app.test_client()
         self.original_commands = copy.deepcopy(main.relay_state)
         self.original_command_queue = copy.deepcopy(main.relay_command_queue)
-        self.original_device_tokens = copy.deepcopy(main.DEVICE_TOKENS)
+        self.original_device_token_validator = main._safe_elec_token_valid
+        self.test_device_tokens = {
+            "SAFE-001": "test-token-master",
+            "SAFE-001-BAK": "test-token-backup",
+        }
         self.original_device_controls = {
             d["device_id"]: (d.get("in_control"), d.get("safety_lock"))
             for d in main.devices
         }
-        main.DEVICE_TOKENS.update({
-            "SAFE-001": "test-token-master",
-            "SAFE-001-BAK": "test-token-backup",
-        })
+        main._safe_elec_token_valid = lambda device_id, token: (
+            self.test_device_tokens.get(device_id) == token
+        )
         main.relay_command_queue = {device_id: [] for device_id in main.relay_state}
         self.original_before_request = {
             key: list(callbacks)
@@ -36,8 +39,7 @@ class RelayControlTests(unittest.TestCase):
         main.relay_state.update(self.original_commands)
         main.relay_command_queue.clear()
         main.relay_command_queue.update(self.original_command_queue)
-        main.DEVICE_TOKENS.clear()
-        main.DEVICE_TOKENS.update(self.original_device_tokens)
+        main._safe_elec_token_valid = self.original_device_token_validator
         for device in main.devices:
             if device["device_id"] in self.original_device_controls:
                 device["in_control"], device["safety_lock"] = self.original_device_controls[device["device_id"]]
