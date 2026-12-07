@@ -2381,11 +2381,14 @@ def _load_safe_elec_relay_command_state(device_id):
     return state
 
 
-def _load_next_safe_elec_relay_command(device_id):
-    """Return one oldest pending zone command, never a six-zone desired-state snapshot."""
+def _load_next_safe_elec_relay_command(device_id, allow_on=True):
+    """Return the latest pending command per zone; standby devices may still execute OFF."""
     if not _db_enabled():
         queue = relay_command_queue.get(device_id, [])
-        return queue.pop(0) if queue else None
+        for index, command in enumerate(queue):
+            if allow_on or command.get("state") is False:
+                return queue.pop(index)
+        return None
     response = requests.get(
         f"{SUPABASE_URL}/rest/v1/safe_elec_commands",
         headers=_db_headers(),
@@ -2401,14 +2404,30 @@ def _load_next_safe_elec_relay_command(device_id):
         timeout=5,
     )
     response.raise_for_status()
+    latest_by_zone = {}
     for row in response.json():
         payload = row.get("command_payload")
         if not isinstance(payload, dict):
             continue
         zone = payload.get("zone")
         desired = payload.get("state")
-        if zone in {f"z{i}" for i in range(1, 7)} and type(desired) is bool and row.get("id") is not None:
-            return {"id": str(row["id"]), "zone": zone, "state": desired}
+        if (
+            zone in {f"z{i}" for i in range(1, 7)}
+            and type(desired) is bool
+            and row.get("id") is not None
+            and zone not in latest_by_zone
+        ):
+            # Rows are newest-first: older pending commands for this zone are superseded.
+            latest_by_zone[zone] = row
+    candidates = sorted(
+        latest_by_zone.values(),
+        key=lambda row: str(row.get("created_at") or ""),
+    )
+    for row in candidates:
+        payload = row["command_payload"]
+        desired = payload["state"]
+        if allow_on or desired is False:
+            return {"id": str(row["id"]), "zone": payload["zone"], "state": desired}
     return None
 
 
@@ -2453,6 +2472,7 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
         timeout=5,
     )
     response.raise_for_status()
+    resolved_zones = set()
     for row in response.json():
         command = row.get("command_payload")
         if not isinstance(command, dict):
@@ -2461,6 +2481,10 @@ def _acknowledge_safe_elec_relay_commands(device_id, telemetry, completed_at):
         desired = command.get("state")
         if zone not in {f"z{i}" for i in range(1, 7)} or type(desired) is not bool:
             continue
+        if zone in resolved_zones:
+            continue
+        # Query is newest-first; never acknowledge a superseded older command.
+        resolved_zones.add(zone)
         zone_number = zone[1:]
         observed = telemetry.get(f"z_state_{zone_number}")
         if type(observed) is int and observed in (0, 1):
@@ -2519,7 +2543,9 @@ def set_command():
             return jsonify({"ok": False, "error": "RELAY_COMMAND_PERSISTENCE_FAILED"}), 503
     relay_state[dev_id][zone] = state
     if not _db_enabled():
-        relay_command_queue.setdefault(dev_id, []).append({
+        queue = relay_command_queue.setdefault(dev_id, [])
+        queue[:] = [command for command in queue if command.get("zone") != zone]
+        queue.append({
             "id": f"memory-{time.time_ns()}",
             "zone": zone,
             "state": state,
@@ -2539,8 +2565,9 @@ def get_command():
     known_device = any(d["device_id"] == dev_id for d in devices)
     if not known_device:
         return jsonify({"ok": False, "error": "DEVICE_NOT_FOUND"}), 404
+    allow_on = request.args.get("allow_on", "true").strip().lower() == "true"
     try:
-        command = _load_next_safe_elec_relay_command(dev_id)
+        command = _load_next_safe_elec_relay_command(dev_id, allow_on=allow_on)
     except Exception as exc:
         print(f"[SAFE_ELEC] relay command read failed: {type(exc).__name__}")
         return jsonify({"ok": False, "error": "RELAY_COMMAND_READ_FAILED"}), 503

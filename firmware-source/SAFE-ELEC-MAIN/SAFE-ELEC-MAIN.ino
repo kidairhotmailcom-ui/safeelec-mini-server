@@ -1787,7 +1787,9 @@ void checkCloudCommand() {
   HTTPClient http;
   http.setConnectTimeout(2000);
   http.setTimeout(2500);
-  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID);
+  const bool allowOnCommands = systemState.iAmInControl && !safetyLockout();
+  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID) +
+               "&allow_on=" + String(allowOnCommands ? "true" : "false");
   if (!http.begin(url)) { cloudResult(false, "command"); return; }
   http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
 
@@ -1866,8 +1868,8 @@ void cloudTask(void* param) {
       AlertMsg m;
       if (alertQ && xQueueReceive(alertQ, &m, 0) == pdTRUE) lineNotifySendNow(m);
       checkCloudCommand();
-      syncConfigFromCloud();
       sendCloudStatus();
+      syncConfigFromCloud();
       jarvisFirmwareOtaTick();
       jarvisBackupRomOtaTick();
     }

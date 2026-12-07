@@ -335,6 +335,39 @@ class RelayControlTests(unittest.TestCase):
             self.assertIn("relayTelemetryForce = true", source)
             self.assertNotIn("if (!IS_MAIN_DEVICE && !systemState.iAmInControl) return;", source)
 
+
+    def test_standby_device_can_receive_off_but_waits_for_authority_before_on(self):
+        main.relay_command_queue["SAFE-001-BAK"].extend([
+            {"id": "backup-on", "zone": "z1", "state": True},
+            {"id": "backup-off", "zone": "z2", "state": False},
+        ])
+        standby = self.client.get(
+            "/api/command?device_id=SAFE-001-BAK&allow_on=false",
+            headers={"X-Device-Token": "test-token-backup"},
+        ).get_json()
+        self.assertEqual(standby["command"]["id"], "backup-off")
+        active = self.client.get(
+            "/api/command?device_id=SAFE-001-BAK&allow_on=true",
+            headers={"X-Device-Token": "test-token-backup"},
+        ).get_json()
+        self.assertEqual(active["command"]["id"], "backup-on")
+
+    def test_latest_pending_command_supersedes_older_command_for_same_zone(self):
+        rows = [
+            {"id": "new-z1-off", "command_payload": {"zone": "z1", "state": False}, "created_at": "2026-12-07T12:00:02Z"},
+            {"id": "old-z1-on", "command_payload": {"zone": "z1", "state": True}, "created_at": "2026-12-07T12:00:01Z"},
+            {"id": "z2-on", "command_payload": {"zone": "z2", "state": True}, "created_at": "2026-12-07T12:00:03Z"},
+            {"id": "z3-off", "command_payload": {"zone": "z3", "state": False}, "created_at": "2026-12-07T12:00:00Z"},
+        ]
+        response = type("Response", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: rows,
+        })()
+        with patch.object(main, "_db_enabled", return_value=True), \
+             patch("main.requests.get", return_value=response):
+            command = main._load_next_safe_elec_relay_command("SAFE-001", allow_on=False)
+        self.assertEqual(command, {"id": "z3-off", "zone": "z3", "state": False})
+
     def test_alert_worker_is_not_abandoned_during_interpreter_shutdown(self):
         device = {"device_id": "SAFE-001", "alert_level": "offline"}
         worker = type("Worker", (), {"start": lambda self: None})()

@@ -769,7 +769,10 @@ bool setRelayZoneSrc(int zone, bool state, RelaySource src) {
     if (src == SRC_TIMER && pirHoldZone(zone)) return false;
   }
   // คำสั่ง "ปิด" อนุญาตเสมอ
-  if (relayZone[zone] == state) return true;
+  if (relayZone[zone] == state) {
+    digitalWrite(RELAY_PINS[zone], state ? RELAY_ON : RELAY_OFF);
+    return true;
+  }
   relayZone[zone] = state;
   digitalWrite(RELAY_PINS[zone], state ? RELAY_ON : RELAY_OFF);
   Serial.printf("[RELAY] Z%d — %s: %s\n", zone + 1, CIRCUIT_NAMES[zone], state ? "เปิด ✅" : "ปิด ❌");
@@ -1669,7 +1672,9 @@ void checkCloudCommand() {
   HTTPClient http;
   http.setConnectTimeout(2000);
   http.setTimeout(2500);
-  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID);
+  const bool allowOnCommands = systemState.iAmInControl && !safetyLockout();
+  String url = String(CLOUD_BASE) + "/api/command?device_id=" + String(DEVICE_ID) +
+               "&allow_on=" + String(allowOnCommands ? "true" : "false");
   if (!http.begin(url)) { cloudResult(false, "command"); return; }
   http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
 
@@ -1748,8 +1753,8 @@ void cloudTask(void* param) {
       AlertMsg m;
       if (alertQ && xQueueReceive(alertQ, &m, 0) == pdTRUE) lineNotifySendNow(m);
       checkCloudCommand();
-      syncConfigFromCloud();
       sendCloudStatus();
+      syncConfigFromCloud();
       jarvisFirmwareOtaTick();
     }
     vTaskDelay(pdMS_TO_TICKS(100));
