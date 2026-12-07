@@ -6,10 +6,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build/shared}"
 API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
-UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/upload"
+UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
 
-if [[ -z "${OWNER_ACCESS_TOKEN:-}" || "${#OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
-  echo "ERROR: Central JARVIS owner credential is unavailable in this protected Buildkite step." >&2
+if [[ -z "${JARVIS_BUILDKITE_OIDC_TOKEN:-}" || "${#JARVIS_BUILDKITE_OIDC_TOKEN}" -lt 100 ]]; then
+  echo "ERROR: JARVIS Buildkite OIDC identity is missing; request a fresh token in the trusted upload step." >&2
   exit 1
 fi
 
@@ -46,7 +46,7 @@ PY
   curl --fail --silent --show-error \
     --connect-timeout 15 --max-time 180 \
     --request POST \
-    --header "Authorization: Bearer ${OWNER_ACCESS_TOKEN}" \
+    --header "Authorization: Bearer ${JARVIS_BUILDKITE_OIDC_TOKEN}" \
     --header "Content-Type: application/octet-stream" \
     --header "X-Firmware-Version: $version" \
     --header "X-Firmware-Device-Id: $device_id" \
@@ -68,7 +68,7 @@ checks = {
     "firmware_version": payload.get("firmware_version") == version,
     "sha256": payload.get("firmware_sha256") == expected_hash,
     "private_storage": payload.get("storage_private") is True,
-    "audit": payload.get("audit_logged") is True,
+    "audit": payload.get("audit_logged") is True,\n    "no_device_flash": payload.get("no_device_flash") is True,
 }
 failed = [key for key, passed in checks.items() if not passed]
 if failed:
