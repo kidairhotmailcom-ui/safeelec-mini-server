@@ -27,7 +27,7 @@ steps:
       echo "PASS: PR-only MASTER and BACKUP compile completed with disposable credentials; no upload or flash."
     timeout_in_minutes: 30
 
-  # Device identity tokens remain protected CI inputs. JARVIS is the only OTA approval authority.
+  # JARVIS Vault issues device credentials after Buildkite OIDC validation; no CI secrets are stored.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
     key: "firmware-compile"
     depends_on: "python-validation"
