@@ -35,15 +35,25 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn("SAFE_ELEC_WIFI_PASS", COMPILE + PIPELINE)
         self.assertNotIn("OWNER_ACCESS_TOKEN", COMPILE + UPLOAD + PIPELINE)
 
-    def test_buildkite_validates_compiles_and_keeps_artifacts_without_private_storage_staging(self):
+    def test_buildkite_validates_compiles_then_runs_separate_oidc_storage_upload(self):
         self.assertIn('key: "python-validation"', PIPELINE)
         self.assertIn('key: "firmware-compile-pr"', PIPELINE)
         self.assertIn('key: "firmware-compile"', PIPELINE)
         self.assertIn("buildkite-agent artifact upload", PIPELINE)
         self.assertIn("SHA256SUMS", PIPELINE)
-        self.assertNotIn('key: "jarvis-firmware-upload"', PIPELINE)
-        self.assertNotIn("upload-firmware-to-jarvis.sh", PIPELINE)
+        self.assertIn('key: "jarvis-firmware-upload"', PIPELINE)
+        self.assertIn('depends_on: "firmware-compile"', PIPELINE)
+        self.assertIn("buildkite-agent artifact download", PIPELINE)
+        self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
         self.assertNotIn("secrets:", PIPELINE)
+
+    def test_master_only_test_mode_is_explicit_and_does_not_change_production_backup_first(self):
+        self.assertIn("SAFE_ELEC_UPLOAD_MODE", UPLOAD)
+        self.assertIn("master-only-test", UPLOAD)
+        self.assertIn("X-Firmware-Test-Mode: master-only", UPLOAD)
+        self.assertIn("upload_one BACKUP", UPLOAD)
+        self.assertIn("upload_one MAIN", UPLOAD)
+        self.assertIn("no_device_flash", UPLOAD)
 
     def test_backup_is_staged_before_master_and_never_flashed_by_ci(self):
         self.assertLess(UPLOAD.index("upload_one BACKUP"), UPLOAD.index("upload_one MAIN"))
