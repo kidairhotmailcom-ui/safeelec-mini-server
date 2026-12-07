@@ -32,11 +32,22 @@ steps:
     key: "firmware-compile"
     depends_on: "python-validation"
     if: build.branch == "main"
-    secrets:
-      - SAFE_ELEC_MASTER_DEVICE_TOKEN
-      - SAFE_ELEC_BACKUP_DEVICE_TOKEN
     command: |
       set -euo pipefail
+      set +x
+      OIDC_TOKEN="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
+      CREDENTIALS="$(curl --fail --silent --show-error --connect-timeout 15 --max-time 45 \
+        --request POST \
+        --header "Authorization: Bearer ${OIDC_TOKEN}" \
+        --header "Content-Type: application/json" \
+        --data '{}' \
+        "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/firmware/ci-credentials")"
+      mapfile -t DEVICE_TOKENS < <(printf '%s' "$CREDENTIALS" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("credential_authority") == "jarvis_vault"; print(d["master_device_token"]); print(d["backup_device_token"])')
+      test "${#DEVICE_TOKENS[@]}" -eq 2
+      export SAFE_ELEC_MASTER_DEVICE_TOKEN="${DEVICE_TOKENS[0]}"
+      export SAFE_ELEC_BACKUP_DEVICE_TOKEN="${DEVICE_TOKENS[1]}"
+      unset OIDC_TOKEN CREDENTIALS DEVICE_TOKENS
+      bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
@@ -49,13 +60,16 @@ steps:
     key: "jarvis-firmware-upload"
     depends_on: "firmware-compile"
     if: build.branch == "main"
-    secrets:
-      - OWNER_ACCESS_TOKEN
     command: |
       set -euo pipefail
+      set +x
+      OIDC_TOKEN="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
+      export JARVIS_BUILDKITE_OIDC_TOKEN="$OIDC_TOKEN"
+      unset OIDC_TOKEN
       mkdir -p "/tmp/safe-elec-firmware-build/shared"
       buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
       bash -n scripts/upload-firmware-to-jarvis.sh
       bash scripts/upload-firmware-to-jarvis.sh
+      unset JARVIS_BUILDKITE_OIDC_TOKEN
       echo "PASS: BACKUP and MASTER firmware artifacts staged in JARVIS Private Storage."
     timeout_in_minutes: 10
