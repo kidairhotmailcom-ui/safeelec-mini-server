@@ -36,6 +36,9 @@
 #include "freertos/queue.h"
 #include "BackupRomFlasher.h"
 #include "secrets.h"
+#ifndef SAFE_ELEC_SETUP_AP_PASSWORD
+#define SAFE_ELEC_SETUP_AP_PASSWORD ""
+#endif
 
 // ROM UART1 uses the board TX/RX pins GPIO43/44. Keep Serial on the
 // ESP32-S3 Hardware CDC/JTAG USB interface, never UART0 on those pins.
@@ -361,12 +364,35 @@ String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
 void startWifiProvisioningAP(){
- if(provisioningApActive)return;WiFi.mode(WIFI_AP_STA);String mac=WiFi.macAddress(),suffix;
- for(int i=0;i<(int)mac.length();i++)if(isxdigit((unsigned char)mac[i]))suffix+=(char)toupper((unsigned char)mac[i]);
- if(suffix.length()>6)suffix=suffix.substring(suffix.length()-6);setupApSsid="SAFE-ELEC-SETUP-"+suffix;
- if(setupApPass.length()<12){char key[13];snprintf(key,sizeof(key),"%04X%04X%04X",(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF));setupApPass=String(key);if(wifiPreferences.begin("safewifi",false)){wifiPreferences.putString("apkey",setupApPass);wifiPreferences.end();}}
- provisioningApActive=WiFi.softAP(setupApSsid.c_str(),setupApPass.c_str());
- if(provisioningApActive){Serial.println("[WiFi-SETUP] Protected AP ready");Serial.printf("[WiFi-SETUP] SSID: %s\n",setupApSsid.c_str());Serial.printf("[WiFi-SETUP] Password: %s\n",setupApPass.c_str());Serial.println("[WiFi-SETUP] Join AP and open http://192.168.4.1/wifi");u8g2.clearBuffer();u8g2.setFont(u8g2_font_5x8_tr);u8g2.drawStr(0,8,"SAFE-ELEC WIFI SETUP");u8g2.drawStr(0,18,setupApSsid.c_str());u8g2.drawStr(0,30,"PASS:");u8g2.drawStr(0,40,setupApPass.c_str());u8g2.drawStr(0,54,"OPEN 192.168.4.1/wifi");u8g2.sendBuffer();}else Serial.println("[WiFi-SETUP] ERROR: AP start failed");
+  if (provisioningApActive) return;
+  WiFi.mode(WIFI_AP_STA);
+  setupApSsid = String("SAFE-ELEC-SETUP-") + String(DEVICE_ID);
+  setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);
+  if (setupApPass.length() < 24) {
+    Serial.println("[WiFi-SETUP] ERROR: device setup credential is not provisioned");
+    return;
+  }
+  if (!wifiPreferences.begin("safewifi", false)) {
+    Serial.println("[WiFi-SETUP] ERROR: secure NVS unavailable");
+    return;
+  }
+  const String savedSetupPass = wifiPreferences.getString("apkey", "");
+  if (savedSetupPass != setupApPass) wifiPreferences.putString("apkey", setupApPass);
+  wifiPreferences.end();
+  provisioningApActive = WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str());
+  if (provisioningApActive) {
+    Serial.println("[WiFi-SETUP] Protected device-specific setup AP ready");
+    Serial.println("[WiFi-SETUP] Use the customer setup label; credentials are never printed or shown on OLED");
+    Serial.println("[WiFi-SETUP] Open http://192.168.4.1/wifi");
+    u8g2.clearBuffer();
+    u8g2.setFont(u8g2_font_5x8_tr);
+    u8g2.drawStr(0, 8, "SAFE-ELEC WIFI SETUP");
+    u8g2.drawStr(0, 22, "USE DEVICE LABEL");
+    u8g2.drawStr(0, 38, "OPEN 192.168.4.1/wifi");
+    u8g2.sendBuffer();
+  } else {
+    Serial.println("[WiFi-SETUP] ERROR: AP start failed");
+  }
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
 void handleWifiSetupPage(){if(!authorizeWifiSetup())return;String h="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='font-family:sans-serif;max-width:520px;margin:30px auto;padding:16px'><h2>SAFE-ELEC Wi-Fi setup</h2><p>Credentials stay on this device and are not sent to the server.</p><form method='POST' action='/wifi'><label>Wi-Fi SSID</label><br><input name='ssid' maxlength='32' required style='width:100%;padding:10px' ><br><br><label>Wi-Fi password</label><br><input name='pass' type='password' maxlength='63' style='width:100%;padding:10px'><br><small>Leave blank only for an open network.</small><br><br><button type='submit'>Save and connect</button></form></body></html>";server.send(200,"text/html; charset=utf-8",h);}
