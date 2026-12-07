@@ -377,7 +377,11 @@ void startWifiProvisioningAP(){
     return;
   }
   const String savedSetupPass = wifiPreferences.getString("apkey", "");
-  if (savedSetupPass != setupApPass) wifiPreferences.putString("apkey", setupApPass);
+  if (savedSetupPass != setupApPass && wifiPreferences.putString("apkey", setupApPass) == 0) {
+    wifiPreferences.end();
+    Serial.println("[WiFi-SETUP] ERROR: setup credential could not be persisted to NVS");
+    return;
+  }
   wifiPreferences.end();
   provisioningApActive = WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str());
   if (provisioningApActive) {
