@@ -22,6 +22,7 @@ steps:
       export SAFE_ELEC_BACKUP_DEVICE_TOKEN="PR_VALIDATION_ONLY_BACKUP_TOKEN_000000000000000000000000"
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
+      unset SAFE_ELEC_MASTER_DEVICE_TOKEN SAFE_ELEC_BACKUP_DEVICE_TOKEN
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
       echo "PASS: PR-only MASTER and BACKUP compile completed with disposable credentials; no upload or flash."
