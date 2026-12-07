@@ -16,6 +16,11 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             self.assertIn("WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str())", source)
             self.assertIn('wifiPreferences.putString("apkey", setupApPass)', source)
             self.assertIn("setup credential could not be persisted to NVS", source)
+            self.assertIn("void wifiProvisioningTick()", source)
+            self.assertIn("WiFi.softAPdisconnect(true)", source)
+            self.assertIn("provisioningApActive=false", source)
+            self.assertIn("wifiProvisioningTick();", source[source.rfind("void loop()"):])
+            self.assertIn("Router connection timed out", source)
 
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
