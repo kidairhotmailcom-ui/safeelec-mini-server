@@ -63,9 +63,6 @@ steps:
     command: |
       set -euo pipefail
       set +x
-      OIDC_TOKEN="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
-      export JARVIS_BUILDKITE_OIDC_TOKEN="$OIDC_TOKEN"
-      unset OIDC_TOKEN
       mkdir -p "/tmp/safe-elec-firmware-build/shared"
       buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
       bash -n scripts/upload-firmware-to-jarvis.sh
