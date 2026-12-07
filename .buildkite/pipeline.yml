@@ -10,29 +10,23 @@ steps:
       python3 -m compileall -q main.py tests
       python3 -m unittest discover -s tests -p "test_*.py" -v
       echo "PASS: Python validation and unit tests completed."
+    timeout_in_minutes: 10
 
-  # PR-only compile uses disposable tokens and never stages or flashes firmware.
+  # PRs compile with disposable, non-production values. No Vault access or staging.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP (PR validation)"
     key: "firmware-compile-pr"
     depends_on: "python-validation"
     if: build.pull_request.id != null
     command: |
       set -euo pipefail
-      export SAFE_ELEC_MASTER_DEVICE_TOKEN="PR_VALIDATION_ONLY_MASTER_TOKEN_000000000000000000000000"
-      export SAFE_ELEC_BACKUP_DEVICE_TOKEN="PR_VALIDATION_ONLY_BACKUP_TOKEN_000000000000000000000000"
-      export SAFE_ELEC_MASTER_WEB_USER="pr-validation"
-      export SAFE_ELEC_MASTER_WEB_PASS="PR_VALIDATION_ONLY_MASTER_WEB_PASSWORD_000000000000000000000000"
-      export SAFE_ELEC_BACKUP_WEB_USER="pr-validation"
-      export SAFE_ELEC_BACKUP_WEB_PASS="PR_VALIDATION_ONLY_BACKUP_WEB_PASSWORD_000000000000000000000000"
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
-      unset SAFE_ELEC_MASTER_DEVICE_TOKEN SAFE_ELEC_BACKUP_DEVICE_TOKEN SAFE_ELEC_MASTER_WEB_USER SAFE_ELEC_MASTER_WEB_PASS SAFE_ELEC_BACKUP_WEB_USER SAFE_ELEC_BACKUP_WEB_PASS
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
-      echo "PASS: PR-only MASTER and BACKUP compile completed with disposable credentials; no upload or flash."
+      echo "PASS: PR-only MASTER and BACKUP compile completed; no Vault access, upload, or flash."
     timeout_in_minutes: 30
 
-  # JARVIS Vault issues device credentials after Buildkite OIDC validation; no CI secrets are stored.
+  # The compile script obtains a short-lived OIDC token and reads credentials directly from JARVIS Vault.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
     key: "firmware-compile"
     depends_on: "python-validation"
@@ -40,33 +34,18 @@ steps:
     command: |
       set -euo pipefail
       set +x
-      OIDC_TOKEN="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
-      CREDENTIALS="$(curl --fail --silent --show-error --connect-timeout 15 --max-time 45 \
-        --request POST \
-        --header "Authorization: Bearer ${OIDC_TOKEN}" \
-        --header "Content-Type: application/json" \
-        --data '{}' \
-        "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/firmware/ci-credentials")"
-      mapfile -t BUILD_CREDENTIALS < <(printf '%s' "$CREDENTIALS" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("credential_authority") == "jarvis_vault" and d.get("web_credential_authority") == "jarvis_vault"; print(d["master_device_token"]); print(d["backup_device_token"]); print(d["master_web_user"]); print(d["master_web_password"]); print(d["backup_web_user"]); print(d["backup_web_password"])')
-      test "${#BUILD_CREDENTIALS[@]}" -eq 6
-      export SAFE_ELEC_MASTER_DEVICE_TOKEN="${BUILD_CREDENTIALS[0]}"
-      export SAFE_ELEC_BACKUP_DEVICE_TOKEN="${BUILD_CREDENTIALS[1]}"
-      export SAFE_ELEC_MASTER_WEB_USER="${BUILD_CREDENTIALS[2]}"
-      export SAFE_ELEC_MASTER_WEB_PASS="${BUILD_CREDENTIALS[3]}"
-      export SAFE_ELEC_BACKUP_WEB_USER="${BUILD_CREDENTIALS[4]}"
-      export SAFE_ELEC_BACKUP_WEB_PASS="${BUILD_CREDENTIALS[5]}"
-      unset OIDC_TOKEN CREDENTIALS BUILD_CREDENTIALS
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
-      unset SAFE_ELEC_MASTER_DEVICE_TOKEN SAFE_ELEC_BACKUP_DEVICE_TOKEN SAFE_ELEC_MASTER_WEB_USER SAFE_ELEC_MASTER_WEB_PASS SAFE_ELEC_BACKUP_WEB_USER SAFE_ELEC_BACKUP_WEB_PASS
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
+      sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
       buildkite-agent artifact upload "/tmp/safe-elec-firmware-build/shared/*.ino.bin"
-      echo "PASS: MASTER and BACKUP binaries compiled and saved as Buildkite artifacts."
+      buildkite-agent artifact upload "/tmp/safe-elec-firmware-build/shared/SHA256SUMS"
+      echo "PASS: MASTER and BACKUP compiled; binaries and SHA-256 manifest saved as Buildkite artifacts."
     timeout_in_minutes: 30
 
-  # Stage both images in JARVIS. Device selection and signed OTA approval are JARVIS-only.
-  - label: ":cloud: Stage both firmware images in JARVIS Private Storage"
+  # JARVIS verifies Buildkite OIDC, BACKUP-first order, SHA-256, private storage and audit records.
+  - label: ":cloud: Stage BACKUP then MASTER in JARVIS Private Storage"
     key: "jarvis-firmware-upload"
     depends_on: "firmware-compile"
     if: build.pull_request.id == null && build.branch == "main"
@@ -77,5 +56,5 @@ steps:
       buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
       bash -n scripts/upload-firmware-to-jarvis.sh
       bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: BACKUP and MASTER firmware artifacts staged in JARVIS Private Storage."
+      echo "PASS: BACKUP and MASTER artifacts staged in JARVIS Private Storage; no device was flashed."
     timeout_in_minutes: 10
