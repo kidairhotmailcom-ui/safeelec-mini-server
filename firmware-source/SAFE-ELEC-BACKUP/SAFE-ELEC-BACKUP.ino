@@ -14,6 +14,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <WebServer.h>
@@ -99,8 +100,6 @@ const char* BRANCH_ID       = "CUST-0891";
 const char* DEVICE_ID       = IS_MAIN_DEVICE ? "SAFE-001" : "SAFE-001-BAK";
 const char* DEVICE_ROLE     = IS_MAIN_DEVICE ? "MASTER" : "BACKUP";
 
-const char* WIFI_SSID       = SAFE_ELEC_WIFI_SSID;
-const char* WIFI_PASS       = SAFE_ELEC_WIFI_PASS;
 
 const char* CLOUD_BASE      = "https://safeelec-mini-server.onrender.com";
 const char* CLOUD_ENDPOINT  = "/api/data";
@@ -331,6 +330,23 @@ U8G2_SSD1306_128X64_NONAME_F_SW_I2C u8g2(U8G2_R0, /* clock=*/ SCL_PIN, /* data=*
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature tempSensor(&oneWire);
 WebServer server(80);
+Preferences wifiPreferences;
+String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
+bool wifiCredentialsLoaded=false,provisioningApActive=false;
+bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
+void startWifiProvisioningAP(){
+ if(provisioningApActive)return;String mac=WiFi.macAddress(),suffix;
+ for(int i=0;i<(int)mac.length();i++)if(isxdigit((unsigned char)mac[i]))suffix+=(char)toupper((unsigned char)mac[i]);
+ if(suffix.length()>6)suffix=suffix.substring(suffix.length()-6);setupApSsid="SAFE-ELEC-SETUP-"+suffix;
+ if(setupApPass.length()<12){char key[13];snprintf(key,sizeof(key),"%04X%04X%04X",(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF),(unsigned)(esp_random()&0xFFFF));setupApPass=String(key);if(wifiPreferences.begin("safewifi",false)){wifiPreferences.putString("apkey",setupApPass);wifiPreferences.end();}}
+ WiFi.mode(WIFI_AP_STA);provisioningApActive=WiFi.softAP(setupApSsid.c_str(),setupApPass.c_str());
+ if(provisioningApActive){Serial.println("[WiFi-SETUP] Protected AP ready");Serial.printf("[WiFi-SETUP] SSID: %s\n",setupApSsid.c_str());Serial.printf("[WiFi-SETUP] Password: %s\n",setupApPass.c_str());Serial.println("[WiFi-SETUP] Join AP and open http://192.168.4.1/wifi");}else Serial.println("[WiFi-SETUP] ERROR: AP start failed");
+}
+bool authorizeWifiSetup(){if(provisioningApActive)return server.authenticate("setup",setupApPass.c_str());return requireAuth();}
+void handleWifiSetupPage(){if(!authorizeWifiSetup())return;String h="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='font-family:sans-serif;max-width:520px;margin:30px auto;padding:16px'><h2>SAFE-ELEC Wi-Fi setup</h2><p>Credentials stay on this device and are not sent to the server.</p><form method='POST' action='/wifi'><label>Wi-Fi SSID</label><br><input name='ssid' maxlength='32' required style='width:100%;padding:10px' value='"+wifiSsidRuntime+"'><br><br><label>Wi-Fi password</label><br><input name='pass' type='password' maxlength='63' style='width:100%;padding:10px'><br><small>Leave blank only for an open network.</small><br><br><button type='submit'>Save and connect</button></form></body></html>";server.send(200,"text/html; charset=utf-8",h);}
+void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait 30 seconds.</h3>");WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());}
+void connectProvisionedWiFi(){WiFi.persistent(false);WiFi.setAutoReconnect(true);loadWifiCredentials();if(!wifiCredentialsLoaded){Serial.println("[WiFi] No local site credentials; provisioning required");startWifiProvisioningAP();return;}WiFi.mode(WIFI_STA);Serial.println("[WiFi] Connecting with device-local credentials");WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());for(int i=0;i<40;i++){if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0))break;delay(500);}if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0)){Serial.printf("[WiFi] Connected; DHCP IP: %s\n",WiFi.localIP().toString().c_str());syncTimeFromNTP();}else{Serial.println("[WiFi] Site network unavailable; starting protected setup AP");startWifiProvisioningAP();}}
+
 
 // SAFE-ELEC local discovery beacon: BACKUP announces its DHCP IP/version; MASTER listens.
 static const uint16_t SAFE_ELEC_DISCOVERY_PORT = 42117;
@@ -547,8 +563,6 @@ void saveConfig() {
   config.tempAlert = TEMP_ALERT_THRESHOLD;
   config.tempCut = TEMP_CUT_THRESHOLD;
   config.humiMax = HUMI_HIGH_LIMIT;
-  strlcpy(config.wifiSSID, WIFI_SSID, sizeof(config.wifiSSID));
-  strlcpy(config.wifiPass, WIFI_PASS, sizeof(config.wifiPass));
   strlcpy(config.deviceID, DEVICE_ID, sizeof(config.deviceID));
   config.checksum = calcChecksum(&config, sizeof(config) - sizeof(int));
   EEPROM.put(ADDR_CONFIG, config);
@@ -1448,19 +1462,7 @@ void checkTimerSchedule() {
 // ==============================================================
 // Wi-Fi (เชื่อมต่อกลับอัตโนมัติ ไม่บล็อก)
 // ==============================================================
-void wifiTick() {
-  static bool wasUp = false;
-  static unsigned long lastTry = 0;
-  bool up = (WiFi.status() == WL_CONNECTED);
-  if (up && !wasUp) { wasUp = true; logEvent(EV_WIFI_UP); }
-  if (!up && wasUp) { wasUp = false; logEvent(EV_WIFI_DOWN); }
-  if (!up && millis() - lastTry >= 10000) {
-    lastTry = millis();
-    Serial.println("[WiFi] 🔄 พยายามเชื่อมต่อใหม่...");
-    WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
-  }
-}
+void wifiTick(){static bool wasUp=false;static unsigned long lastTry=0;bool up=WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0);if(up&&!wasUp){wasUp=true;logEvent(EV_WIFI_UP);if(provisioningApActive){WiFi.softAPdisconnect(true);provisioningApActive=false;WiFi.mode(WIFI_STA);Serial.println("[WiFi-SETUP] Setup AP stopped after site connection");}}if(!up&&wasUp){wasUp=false;logEvent(EV_WIFI_DOWN);}if(!wifiCredentialsLoaded){if(!provisioningApActive)startWifiProvisioningAP();return;}if(!up&&millis()-lastTry>=15000UL){lastTry=millis();Serial.println("[WiFi] Reconnecting using device-local credentials");WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());}}
 
 // ==============================================================
 // คลาวด์ (รันใน task แยก)
@@ -2107,26 +2109,12 @@ void setup() {
   u8g2.drawStr(4, 34, "Booting...");
   u8g2.sendBuffer();
 
-  WiFi.mode(WIFI_STA);
-  WiFi.persistent(false);
-  WiFi.setAutoReconnect(true);
-  Serial.printf("[WiFi] กำลังเชื่อมต่อ: %s ...\n", WIFI_SSID);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  int wifiAttempts = 0;
-  while (WiFi.status() != WL_CONNECTED && wifiAttempts < 20) {
-    delay(500);
-    Serial.print(".");
-    wifiAttempts++;
-  }
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("\n[WiFi] ✅ เชื่อมต่อสำเร็จ — IP: %s\n", WiFi.localIP().toString().c_str());
-    syncTimeFromNTP();
-  } else {
-    Serial.println("\n[WiFi] ⚠️ เชื่อมต่อไม่ได้ — ทำงานแบบออฟไลน์ (จะลองใหม่อัตโนมัติ)");
-  }
+  connectProvisionedWiFi();
 
   if (strcmp(WEB_PASS, "CHANGE_ME_NOW") == 0) Serial.println("[WEB] ⚠️ ยังใช้รหัสผ่านเว็บตั้งต้น — ต้องเปลี่ยนก่อนใช้งานจริง");
 
+  server.on("/wifi", HTTP_GET, handleWifiSetupPage);
+  server.on("/wifi", HTTP_POST, handleWifiSetupSave);
   server.on("/", handleRoot);
   server.on("/relay", HTTP_POST, handleRelaySet);
   server.on("/cut", handleCutRelay);
