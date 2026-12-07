@@ -8,11 +8,6 @@ API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
 UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
 
-if [[ -z "${JARVIS_BUILDKITE_OIDC_TOKEN:-}" || "${#JARVIS_BUILDKITE_OIDC_TOKEN}" -lt 100 ]]; then
-  echo "ERROR: JARVIS Buildkite OIDC identity is missing; request a fresh token in the trusted upload step." >&2
-  exit 1
-fi
-
 echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
 
 upload_one() {
@@ -21,6 +16,7 @@ upload_one() {
   local sketch_dir="$3"
   local binary="$4"
   local version
+  local oidc_token
 
   if [[ ! -s "$binary" ]]; then
     echo "ERROR: compiled firmware binary missing or empty: $binary" >&2
@@ -42,11 +38,17 @@ PY
   response_file="$(mktemp)"
   trap 'rm -f "$response_file"' RETURN
 
+  # Each POST consumes a one-time JARVIS OIDC identity; BACKUP and MAIN must use distinct tokens.
+  oidc_token="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
+  if [[ "${#oidc_token}" -lt 100 ]]; then
+    echo "ERROR: Buildkite did not return a valid JARVIS OIDC token for $role upload." >&2
+    exit 1
+  fi
   echo "Uploading $role firmware ($version, $(wc -c < "$binary") bytes) to JARVIS..."
   curl --fail --silent --show-error \
     --connect-timeout 15 --max-time 180 \
     --request POST \
-    --header "Authorization: Bearer ${JARVIS_BUILDKITE_OIDC_TOKEN}" \
+    --header "Authorization: Bearer ${oidc_token}" \
     --header "Content-Type: application/octet-stream" \
     --header "X-Firmware-Version: $version" \
     --header "X-Firmware-Device-Id: $device_id" \
@@ -55,6 +57,7 @@ PY
     --header "X-Source-Commit: ${BUILDKITE_COMMIT:-unknown}" \
     --data-binary "@$binary" \
     "$UPLOAD_URL" > "$response_file"
+  unset oidc_token
 
   python3 - "$response_file" "$role" "$device_id" "$version" "$binary" <<'PY'
 import hashlib, json, pathlib, sys
