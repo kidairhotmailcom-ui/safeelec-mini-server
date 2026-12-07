@@ -67,6 +67,5 @@ steps:
       buildkite-agent artifact download "*.ino.bin" "/tmp/safe-elec-firmware-build/shared"
       bash -n scripts/upload-firmware-to-jarvis.sh
       bash scripts/upload-firmware-to-jarvis.sh
-      unset JARVIS_BUILDKITE_OIDC_TOKEN
       echo "PASS: BACKUP and MASTER firmware artifacts staged in JARVIS Private Storage."
     timeout_in_minutes: 10
