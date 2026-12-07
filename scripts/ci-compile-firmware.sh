@@ -94,7 +94,7 @@ for name, value in required.items():
     lines.append(f"#define {name} {json.dumps(value)}")
 # Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
 lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
-pathlib.Path(sys.argv[1]).write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PYSECRETS
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
@@ -108,7 +108,7 @@ PYSECRETS
   rm -f "$secrets"
 }
 
-build_sketch MASTER SAFE-ELEC-MAIN true "$SAFE_ELEC_MASTER_DEVICE_TOKEN" "$SAFE_ELEC_MASTER_WEB_USER" "$SAFE_ELEC_MASTER_WEB_PASS"
-build_sketch BACKUP SAFE-ELEC_BACKUP false "$SAFE_ELEC_BACKUP_DEVICE_TOKEN" "$SAFE_ELEC_BACKUP_WEB_USER" "$SAFE_ELEC_BACKUP_WEB_PASS"
+build_sketch MASTER SAFE-ELEC-MAIN true
+build_sketch BACKUP SAFE-ELEC-BACKUP false
 
 echo "PASS: MASTER and BACKUP firmware sketches compiled independently."
