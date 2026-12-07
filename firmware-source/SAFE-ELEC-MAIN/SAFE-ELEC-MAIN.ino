@@ -758,13 +758,9 @@ bool hc595GetSr3(int bit) {
 // แจ้งเตือน (เข้าคิว ส่งจริงใน task คลาวด์ — ไม่บล็อกลูปหลัก)
 // ==============================================================
 void lineNotify(String msg, bool urgent) {
-  Serial.println("[LINE Notify] " + msg);
-  if (!alertQ) return;
-  AlertMsg m;
-  memset(&m, 0, sizeof(m));
-  strlcpy(m.text, msg.c_str(), sizeof(m.text));
-  m.urgent = urgent;
-  xQueueSend(alertQ, &m, 0);
+  (void)urgent;
+  // Cloud-side alert delivery is Gmail-only; never enqueue or call LINE from firmware.
+  Serial.println("[Alert] " + msg);
 }
 
 String urlEncode(const String& s) {
@@ -781,6 +777,7 @@ String urlEncode(const String& s) {
 void cloudResult(bool ok, const char* what);
 
 void lineNotifySendNow(const AlertMsg& m) {
+  if (!LINE_TOKEN || LINE_TOKEN[0] == '\0' || strcmp(LINE_TOKEN, "REPLACE_WITH_NEW_TOKEN") == 0) return;
   if (WiFi.status() != WL_CONNECTED) return;
   if (strcmp(LINE_TOKEN, "REPLACE_WITH_NEW_TOKEN") == 0) return;   // ยังไม่ตั้งโทเคนใหม่
   HTTPClient http;
