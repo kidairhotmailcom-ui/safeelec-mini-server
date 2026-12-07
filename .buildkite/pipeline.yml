@@ -20,9 +20,13 @@ steps:
       set -euo pipefail
       export SAFE_ELEC_MASTER_DEVICE_TOKEN="PR_VALIDATION_ONLY_MASTER_TOKEN_000000000000000000000000"
       export SAFE_ELEC_BACKUP_DEVICE_TOKEN="PR_VALIDATION_ONLY_BACKUP_TOKEN_000000000000000000000000"
+      export SAFE_ELEC_MASTER_WEB_USER="pr-validation"
+      export SAFE_ELEC_MASTER_WEB_PASS="PR_VALIDATION_ONLY_MASTER_WEB_PASSWORD_000000000000000000000000"
+      export SAFE_ELEC_BACKUP_WEB_USER="pr-validation"
+      export SAFE_ELEC_BACKUP_WEB_PASS="PR_VALIDATION_ONLY_BACKUP_WEB_PASSWORD_000000000000000000000000"
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
-      unset SAFE_ELEC_MASTER_DEVICE_TOKEN SAFE_ELEC_BACKUP_DEVICE_TOKEN
+      unset SAFE_ELEC_MASTER_DEVICE_TOKEN SAFE_ELEC_BACKUP_DEVICE_TOKEN SAFE_ELEC_MASTER_WEB_USER SAFE_ELEC_MASTER_WEB_PASS SAFE_ELEC_BACKUP_WEB_USER SAFE_ELEC_BACKUP_WEB_PASS
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
       echo "PASS: PR-only MASTER and BACKUP compile completed with disposable credentials; no upload or flash."
@@ -43,13 +47,18 @@ steps:
         --header "Content-Type: application/json" \
         --data '{}' \
         "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/firmware/ci-credentials")"
-      mapfile -t DEVICE_TOKENS < <(printf '%s' "$CREDENTIALS" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("credential_authority") == "jarvis_vault"; print(d["master_device_token"]); print(d["backup_device_token"])')
-      test "${#DEVICE_TOKENS[@]}" -eq 2
-      export SAFE_ELEC_MASTER_DEVICE_TOKEN="${DEVICE_TOKENS[0]}"
-      export SAFE_ELEC_BACKUP_DEVICE_TOKEN="${DEVICE_TOKENS[1]}"
-      unset OIDC_TOKEN CREDENTIALS DEVICE_TOKENS
+      mapfile -t BUILD_CREDENTIALS < <(printf '%s' "$CREDENTIALS" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("credential_authority") == "jarvis_vault" and d.get("web_credential_authority") == "jarvis_vault"; print(d["master_device_token"]); print(d["backup_device_token"]); print(d["master_web_user"]); print(d["master_web_password"]); print(d["backup_web_user"]); print(d["backup_web_password"])')
+      test "${#BUILD_CREDENTIALS[@]}" -eq 6
+      export SAFE_ELEC_MASTER_DEVICE_TOKEN="${BUILD_CREDENTIALS[0]}"
+      export SAFE_ELEC_BACKUP_DEVICE_TOKEN="${BUILD_CREDENTIALS[1]}"
+      export SAFE_ELEC_MASTER_WEB_USER="${BUILD_CREDENTIALS[2]}"
+      export SAFE_ELEC_MASTER_WEB_PASS="${BUILD_CREDENTIALS[3]}"
+      export SAFE_ELEC_BACKUP_WEB_USER="${BUILD_CREDENTIALS[4]}"
+      export SAFE_ELEC_BACKUP_WEB_PASS="${BUILD_CREDENTIALS[5]}"
+      unset OIDC_TOKEN CREDENTIALS BUILD_CREDENTIALS
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
+      unset SAFE_ELEC_MASTER_DEVICE_TOKEN SAFE_ELEC_BACKUP_DEVICE_TOKEN SAFE_ELEC_MASTER_WEB_USER SAFE_ELEC_MASTER_WEB_PASS SAFE_ELEC_BACKUP_WEB_USER SAFE_ELEC_BACKUP_WEB_PASS
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
       buildkite-agent artifact upload "/tmp/safe-elec-firmware-build/shared/*.ino.bin"
