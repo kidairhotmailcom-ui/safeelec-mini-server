@@ -41,5 +41,59 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertNotIn("scripts/upload-firmware-to-jarvis.sh", pipeline)
 
 
+    def test_production_credential_validator_fails_closed(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+
+        validator = ROOT / "scripts/validate-jarvis-firmware-credentials.py"
+        valid = {
+            "ok": True,
+            "credential_authority": "jarvis_vault",
+            "web_credential_authority": "jarvis_vault",
+            "master_device_token": "M" * 40,
+            "backup_device_token": "B" * 40,
+            "master_web_user": "safe-owner",
+            "master_web_password": "W" * 40,
+            "backup_web_user": "safe-backup",
+            "backup_web_password": "X" * 40,
+            "master_setup_ap_password": "Master_Setup-AP_0123456789",
+            "backup_setup_ap_password": "Backup_Setup-AP_0123456789",
+        }
+
+        def validate(payload):
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+                handle.flush()
+                return subprocess.run(
+                    [sys.executable, str(validator), handle.name],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+        self.assertEqual(validate(valid).returncode, 0)
+        for invalid in (
+            {key: value for key, value in valid.items()
+             if key != "master_setup_ap_password"},
+            {**valid, "backup_setup_ap_password": 12345},
+            {**valid, "master_setup_ap_password": "short"},
+            {**valid, "master_setup_ap_password": "bad password with spaces"},
+            {**valid, "master_device_token": 12345},
+            {**valid, "ok": False},
+            [],
+        ):
+            result = validate(invalid)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Master_Setup", result.stderr)
+            self.assertNotIn("Backup_Setup", result.stderr)
+
+    def test_build_script_invokes_fail_closed_credential_validator(self):
+        script = (ROOT / "scripts/ci-compile-firmware.sh").read_text(encoding="utf-8")
+        self.assertIn('scripts/validate-jarvis-firmware-credentials.py', script)
+        self.assertNotIn('len(data[key])', script)
+
+
 if __name__ == "__main__":
     unittest.main()
