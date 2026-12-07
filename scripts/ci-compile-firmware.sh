@@ -85,7 +85,7 @@ for name, value in required.items():
     lines.append(f"#define {name} {json.dumps(value)}")
 # Notifications are Gmail-only; retain the existing firmware macro without a LINE credential.
 lines.append('#define SAFE_ELEC_LINE_TOKEN ""')
-pathlib.Path(sys.argv[1]).write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PYSECRETS
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
