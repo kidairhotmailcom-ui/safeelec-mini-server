@@ -5,10 +5,14 @@ umask 077
 
 ACTIVE_OIDC_TOKEN=""
 ACTIVE_RESPONSE_FILE=""
+ACTIVE_CURL_CONFIG=""
 cleanup_upload() {
   unset ACTIVE_OIDC_TOKEN
   if [[ -n "$ACTIVE_RESPONSE_FILE" ]]; then
     rm -f "$ACTIVE_RESPONSE_FILE"
+  fi
+  if [[ -n "$ACTIVE_CURL_CONFIG" ]]; then
+    rm -f "$ACTIVE_CURL_CONFIG"
   fi
 }
 trap cleanup_upload EXIT
@@ -78,12 +82,14 @@ PY
     echo "ERROR: Buildkite did not return a valid JARVIS OIDC token for $role upload." >&2
     return 1
   fi
+  ACTIVE_CURL_CONFIG="$(mktemp "${TMPDIR:-/tmp}/safe-elec-jarvis-curl.XXXXXX")"
+  printf 'header = "Authorization: Bearer %s"\n' "$ACTIVE_OIDC_TOKEN" > "$ACTIVE_CURL_CONFIG"
+  chmod 600 "$ACTIVE_CURL_CONFIG"
   echo "Uploading $role firmware ($version, $(wc -c < "$binary") bytes) to JARVIS..."
   curl_args=(
     --fail --silent --show-error
     --connect-timeout 15 --max-time 180
     --request POST
-    --header "Authorization: Bearer ${ACTIVE_OIDC_TOKEN}"
     --header "Content-Type: application/octet-stream"
     --header "X-Firmware-Version: $version"
     --header "X-Firmware-Device-Id: $device_id"
@@ -96,9 +102,11 @@ PY
   if [[ "$test_mode" == "true" ]]; then
     curl_args+=(--header "X-Firmware-Test-Mode: master-only")
   fi
-  curl "${curl_args[@]}" > "$ACTIVE_RESPONSE_FILE"
+  curl --config "$ACTIVE_CURL_CONFIG" "${curl_args[@]}" > "$ACTIVE_RESPONSE_FILE"
   unset ACTIVE_OIDC_TOKEN
   ACTIVE_OIDC_TOKEN=""
+  rm -f "$ACTIVE_CURL_CONFIG"
+  ACTIVE_CURL_CONFIG=""
 
   python3 - "$ACTIVE_RESPONSE_FILE" "$role" "$device_id" "$version" "$binary" <<'PY'
 import hashlib, json, pathlib, sys
@@ -121,6 +129,8 @@ if failed:
     raise SystemExit("JARVIS upload response verification failed: " + ", ".join(failed))
 print(f"JARVIS_STAGED: {role} {version} sha256={expected_hash} path={payload.get('artifact_path')}")
 PY
+  rm -f "$ACTIVE_RESPONSE_FILE"
+  ACTIVE_RESPONSE_FILE=""
 }
 
 # Production preserves BACKUP-first staging. The separate test mode is explicit,
