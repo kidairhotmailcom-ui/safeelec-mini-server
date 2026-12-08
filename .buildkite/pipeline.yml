@@ -35,7 +35,8 @@ steps:
       set -euo pipefail
       set +x
       export SAFE_ELEC_UPLOAD_MODE="master-only-test"
-      BUILD_DIR="/tmp/safe-elec-firmware-build/shared"
+      export SAFE_ELEC_FIRMWARE_BUILD_DIR="/tmp/safe-elec-firmware-build"
+      BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR}/shared"
       test "$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
