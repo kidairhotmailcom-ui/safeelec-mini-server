@@ -28,21 +28,23 @@ steps:
 
   # Trusted main is deliberately MASTER-only for this test cycle. Credentials come from JARVIS Vault via short-lived OIDC.
   - label: ":arduino: Compile and stage SAFE-ELEC MASTER only through JARVIS"
-    key: "firmware-compile-master-only"
+    key: "firmware-compile"
     depends_on: "python-validation"
     if: build.pull_request.id == null && build.branch == "main"
     command: |
       set -euo pipefail
       set +x
       export SAFE_ELEC_UPLOAD_MODE="master-only-test"
-      test "$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
+      export SAFE_ELEC_FIRMWARE_BUILD_DIR="/tmp/safe-elec-firmware-build"
+      BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
+      test "$$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
-      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
-      test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
-      sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
+      test -s "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+      test ! -e "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+      sha256sum "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" > "$$BUILD_DIR/SHA256SUMS"
       REPO_ROOT="$$PWD"
-      cd /tmp/safe-elec-firmware-build/shared
+      cd "$$BUILD_DIR"
       buildkite-agent artifact upload "SHA256SUMS"
       cd "$$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
