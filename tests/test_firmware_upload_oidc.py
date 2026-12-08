@@ -55,7 +55,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
         self.assertIn("mktemp -d", PIPELINE)
-        self.assertIn('SAFE_ELEC_FIRMWARE_BUILD_DIR="$(mktemp -d', PIPELINE)
+        self.assertIn('SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d', PIPELINE)
         self.assertIn("trap", PIPELINE)
         self.assertNotIn("/tmp/safe-elec-firmware-build/shared", PIPELINE)
         self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
