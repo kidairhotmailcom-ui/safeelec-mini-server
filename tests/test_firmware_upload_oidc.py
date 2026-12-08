@@ -14,13 +14,23 @@ CREDENTIAL_MIGRATION = (ROOT / "supabase" / "migrations" /
 class FirmwareUploadOidcTests(unittest.TestCase):
     def test_each_upload_mints_its_own_one_time_oidc_token(self):
         self.assertIn("buildkite-agent oidc request-token", UPLOAD)
-        self.assertIn("oidc_token=", UPLOAD)
-        self.assertIn('Authorization: Bearer ${oidc_token}', UPLOAD)
+        self.assertIn("ACTIVE_OIDC_TOKEN=", UPLOAD)
+        self.assertIn('header = "Authorization: Bearer %s"', UPLOAD)
+        self.assertIn('curl --config "$ACTIVE_CURL_CONFIG"', UPLOAD)
         self.assertNotIn("JARVIS_BUILDKITE_OIDC_TOKEN", UPLOAD)
+        self.assertIn("trap cleanup_upload EXIT", UPLOAD)
+        self.assertIn("unset ACTIVE_OIDC_TOKEN", UPLOAD)
+        self.assertIn("ACTIVE_RESPONSE_FILE", UPLOAD)
+        self.assertIn("ACTIVE_CURL_CONFIG", UPLOAD)
+        self.assertIn('rm -f "$ACTIVE_RESPONSE_FILE"', UPLOAD)
+        self.assertIn('"private_artifact_path":', UPLOAD)
 
     def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
         self.assertIn("buildkite-agent oidc request-token", COMPILE)
+        self.assertIn('curl --config "$OIDC_CURL_CONFIG"', COMPILE)
+        self.assertIn('CLI_DIR="$BUILD_DIR/tooling/arduino-cli"', COMPILE)
+        self.assertNotIn('--header "Authorization: Bearer ${OIDC_TOKEN}"', COMPILE)
         self.assertIn("/firmware/ci-credentials", COMPILE)
         self.assertIn("validate-jarvis-firmware-credentials.py", COMPILE)
         self.assertIn("credential_authority", validator)
@@ -44,7 +54,11 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
-        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertIn("mktemp -d", PIPELINE)
+        self.assertIn('SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d', PIPELINE)
+        self.assertIn("trap", PIPELINE)
+        self.assertNotIn("/tmp/safe-elec-firmware-build/shared", PIPELINE)
+        self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn("SHA256SUMS", PIPELINE)
         self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
         self.assertIn('if: build.pull_request.id == null && build.branch == "main"', PIPELINE)
@@ -102,7 +116,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
 
     def test_master_only_buildkite_artifact_list_excludes_backup(self):
-        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
         self.assertIn("BUILD_DIR", PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
