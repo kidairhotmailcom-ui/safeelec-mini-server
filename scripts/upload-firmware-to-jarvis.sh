@@ -6,11 +6,30 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build/shared}"
 API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
-UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/upload"
+UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
 
-if [[ -z "${OWNER_ACCESS_TOKEN:-}" || "${#OWNER_ACCESS_TOKEN}" -lt 32 ]]; then
-  echo "ERROR: OWNER_ACCESS_TOKEN must be configured as a protected Buildkite secret." >&2
+if [[ "${BUILDKITE_BRANCH:-}" != "main" ]]; then
+  echo "ERROR: JARVIS firmware staging is allowed only from the trusted main branch." >&2
   exit 1
+fi
+if [[ ! "${BUILDKITE_COMMIT:-}" =~ ^[0-9a-fA-F]{40,64}$ ]]; then
+  echo "ERROR: Buildkite did not provide an exact commit SHA for firmware staging." >&2
+  exit 1
+fi
+
+UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"
+case "$UPLOAD_MODE" in
+  production|master-only-test) ;;
+  *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test." >&2; exit 1 ;;
+esac
+if [[ "$UPLOAD_MODE" == "master-only-test" && ( "${BUILDKITE_BRANCH:-}" != "main" || -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ) ]]; then
+  echo "ERROR: MASTER-only test uploads are allowed only from a trusted main build." >&2
+  exit 1
+fi
+if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
+  echo "JARVIS target policy: explicit MASTER-only TEST upload; BACKUP is not staged or authorized."
+else
+  echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
 fi
 
 upload_one() {
@@ -18,7 +37,10 @@ upload_one() {
   local device_id="$2"
   local sketch_dir="$3"
   local binary="$4"
+  local test_mode="${5:-false}"
   local version
+  local oidc_token
+  local -a curl_args=()
 
   if [[ ! -s "$binary" ]]; then
     echo "ERROR: compiled firmware binary missing or empty: $binary" >&2
@@ -40,19 +62,32 @@ PY
   response_file="$(mktemp)"
   trap 'rm -f "$response_file"' RETURN
 
+  # Each POST consumes a one-time JARVIS OIDC identity; BACKUP and MAIN must use distinct tokens.
+  oidc_token="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
+  if [[ "${#oidc_token}" -lt 100 ]]; then
+    echo "ERROR: Buildkite did not return a valid JARVIS OIDC token for $role upload." >&2
+    exit 1
+  fi
   echo "Uploading $role firmware ($version, $(wc -c < "$binary") bytes) to JARVIS..."
-  curl --fail --silent --show-error \
-    --connect-timeout 15 --max-time 180 \
-    --request POST \
-    --header "Authorization: Bearer ${OWNER_ACCESS_TOKEN}" \
-    --header "Content-Type: application/octet-stream" \
-    --header "X-Firmware-Version: $version" \
-    --header "X-Firmware-Device-Id: $device_id" \
-    --header "X-Firmware-Device-Role: $role" \
-    --header "X-Buildkite-Build-Number: ${BUILDKITE_BUILD_NUMBER:-unknown}" \
-    --header "X-Source-Commit: ${BUILDKITE_COMMIT:-unknown}" \
-    --data-binary "@$binary" \
-    "$UPLOAD_URL" > "$response_file"
+  curl_args=(
+    --fail --silent --show-error
+    --connect-timeout 15 --max-time 180
+    --request POST
+    --header "Authorization: Bearer ${oidc_token}"
+    --header "Content-Type: application/octet-stream"
+    --header "X-Firmware-Version: $version"
+    --header "X-Firmware-Device-Id: $device_id"
+    --header "X-Firmware-Device-Role: $role"
+    --header "X-Buildkite-Build-Number: ${BUILDKITE_BUILD_NUMBER:-unknown}"
+    --header "X-Source-Commit: ${BUILDKITE_COMMIT}"
+    --data-binary "@$binary"
+    "$UPLOAD_URL"
+  )
+  if [[ "$test_mode" == "true" ]]; then
+    curl_args+=(--header "X-Firmware-Test-Mode: master-only")
+  fi
+  curl "${curl_args[@]}" > "$response_file"
+  unset oidc_token
 
   python3 - "$response_file" "$role" "$device_id" "$version" "$binary" <<'PY'
 import hashlib, json, pathlib, sys
@@ -67,6 +102,7 @@ checks = {
     "sha256": payload.get("firmware_sha256") == expected_hash,
     "private_storage": payload.get("storage_private") is True,
     "audit": payload.get("audit_logged") is True,
+    "no_device_flash": payload.get("no_device_flash") is True,
 }
 failed = [key for key, passed in checks.items() if not passed]
 if failed:
@@ -75,7 +111,13 @@ print(f"JARVIS_STAGED: {role} {version} sha256={expected_hash} path={payload.get
 PY
 }
 
-upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
-
-echo "PASS: MAIN and BACKUP firmware uploaded and staged in JARVIS Private Storage."
+# Production preserves BACKUP-first staging. The separate test mode is explicit,
+# MASTER-only, and still requires the JARVIS server-side test flag plus owner approval.
+if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
+  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" true
+  echo "PASS: MASTER-only test firmware staged in JARVIS Private Storage; no device was flashed."
+else
+  upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+  echo "PASS: BACKUP and MASTER firmware images uploaded to JARVIS Private Storage; no device was flashed."
+fi

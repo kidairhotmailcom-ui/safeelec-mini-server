@@ -1,0 +1,112 @@
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class WifiProvisioningSecurityTests(unittest.TestCase):
+    def test_master_and_backup_use_device_scoped_setup_passwords(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("SAFE_ELEC_SETUP_AP_PASSWORD", source)
+            self.assertIn('setupApSsid = String("SAFE-ELEC-SETUP-") + String(DEVICE_ID);', source)
+            self.assertIn("WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str())", source)
+            self.assertIn('wifiPreferences.putString("apkey", setupApPass)', source)
+            self.assertIn("setup credential could not be persisted to NVS", source)
+            self.assertIn("void wifiProvisioningTick()", source)
+            self.assertIn("WiFi.softAPdisconnect(true)", source)
+            self.assertIn("provisioningApActive=false", source)
+            self.assertIn("wifiProvisioningTick();", source[source.rfind("void loop()"):])
+            self.assertIn("Router connection timed out", source)
+
+    def test_setup_password_is_not_logged_or_shown_on_oled(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertNotIn("[WiFi-SETUP] Password:", source)
+            setup = source[source.index("void startWifiProvisioningAP()"):source.index("bool authorizeWifiSetup()")]
+            self.assertNotIn("setupApPass.c_str()", setup.replace(
+                "WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str())", ""
+            ))
+
+    def test_build_injects_setup_credentials_from_jarvis_and_pr_builds_never_stage_private_storage(self):
+        script = (ROOT / "scripts/ci-compile-firmware.sh").read_text(encoding="utf-8")
+        pipeline = (ROOT / ".buildkite/pipeline.yml").read_text(encoding="utf-8")
+        validator = (ROOT / "scripts/validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
+        self.assertIn("master_setup_ap_password", validator)
+        self.assertIn("backup_setup_ap_password", validator)
+        self.assertIn("SAFE_ELEC_SETUP_AP_PASSWORD", script)
+        self.assertNotIn("Stage BACKUP then MASTER in JARVIS Private Storage", pipeline)
+
+        pr_step_start = pipeline.index('key: "firmware-compile-pr"')
+        trusted_step_start = pipeline.index('key: "firmware-compile"', pr_step_start + 1)
+        pr_step = pipeline[pr_step_start:trusted_step_start]
+        trusted_main_step = pipeline[trusted_step_start:]
+
+        self.assertIn("build.pull_request.id != null", pr_step)
+        self.assertNotIn("scripts/upload-firmware-to-jarvis.sh", pr_step)
+        self.assertNotIn("buildkite-agent oidc request-token", pr_step)
+        self.assertIn('if: build.pull_request.id == null && build.branch == "main"', trusted_main_step)
+        self.assertIn("scripts/upload-firmware-to-jarvis.sh", trusted_main_step)
+
+    def test_production_credential_validator_fails_closed(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+
+        validator = ROOT / "scripts/validate-jarvis-firmware-credentials.py"
+        valid = {
+            "ok": True,
+            "credential_authority": "jarvis_vault",
+            "web_credential_authority": "jarvis_vault",
+            "master_device_token": "M" * 40,
+            "backup_device_token": "B" * 40,
+            "master_web_user": "safe-owner",
+            "master_web_password": "W" * 40,
+            "backup_web_user": "safe-backup",
+            "backup_web_password": "X" * 40,
+            "master_setup_ap_password": "Master_Setup-AP_0123456789",
+            "backup_setup_ap_password": "Backup_Setup-AP_0123456789",
+        }
+
+        def validate(payload):
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+                handle.flush()
+                return subprocess.run(
+                    [sys.executable, str(validator), handle.name],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+        self.assertEqual(validate(valid).returncode, 0)
+        for invalid in (
+            {key: value for key, value in valid.items()
+             if key != "master_setup_ap_password"},
+            {**valid, "backup_setup_ap_password": 12345},
+            {**valid, "master_setup_ap_password": "short"},
+            {**valid, "master_setup_ap_password": "bad password with spaces"},
+            {**valid, "master_device_token": 12345},
+            {**valid, "ok": False},
+            [],
+        ):
+            result = validate(invalid)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Master_Setup", result.stderr)
+            self.assertNotIn("Backup_Setup", result.stderr)
+
+    def test_build_script_invokes_fail_closed_credential_validator(self):
+        script = (ROOT / "scripts/ci-compile-firmware.sh").read_text(encoding="utf-8")
+        self.assertIn("scripts/validate-jarvis-firmware-credentials.py", script)
+        self.assertNotIn("len(data[key])", script)
+
+
+if __name__ == "__main__":
+    unittest.main()

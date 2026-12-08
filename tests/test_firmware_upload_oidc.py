@@ -1,0 +1,106 @@
+import pathlib
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PIPELINE = (ROOT / ".buildkite" / "pipeline.yml").read_text(encoding="utf-8")
+COMPILE = (ROOT / "scripts" / "ci-compile-firmware.sh").read_text(encoding="utf-8")
+UPLOAD = (ROOT / "scripts" / "upload-firmware-to-jarvis.sh").read_text(encoding="utf-8")
+MAIN_SOURCE = (ROOT / "main.py").read_text(encoding="utf-8")
+CREDENTIAL_MIGRATION = (ROOT / "supabase" / "migrations" /
+    "20261207000100_safe_elec_jarvis_credential_hash_sync.sql").read_text(encoding="utf-8")
+
+
+class FirmwareUploadOidcTests(unittest.TestCase):
+    def test_each_upload_mints_its_own_one_time_oidc_token(self):
+        self.assertIn("buildkite-agent oidc request-token", UPLOAD)
+        self.assertIn("oidc_token=", UPLOAD)
+        self.assertIn('Authorization: Bearer ${oidc_token}', UPLOAD)
+        self.assertNotIn("JARVIS_BUILDKITE_OIDC_TOKEN", UPLOAD)
+
+    def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
+        validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
+        self.assertIn("buildkite-agent oidc request-token", COMPILE)
+        self.assertIn("/firmware/ci-credentials", COMPILE)
+        self.assertIn("validate-jarvis-firmware-credentials.py", COMPILE)
+        self.assertIn("credential_authority", validator)
+        self.assertIn("jarvis_vault", validator)
+        self.assertIn("BUILDKITE_PULL_REQUEST", COMPILE)
+        self.assertIn("PR_ONLY_", COMPILE)
+        self.assertNotIn("SAFE_ELEC_MASTER_DEVICE_TOKEN", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_BACKUP_DEVICE_TOKEN", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_MASTER_WEB_USER", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_BACKUP_WEB_USER", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_WIFI_SSID", COMPILE + PIPELINE)
+        self.assertNotIn("SAFE_ELEC_WIFI_PASS", COMPILE + PIPELINE)
+        self.assertNotIn("OWNER_ACCESS_TOKEN", COMPILE + UPLOAD + PIPELINE)
+
+    def test_buildkite_validates_then_compiles_and_oidc_stages_on_trusted_main(self):
+        self.assertIn('key: "python-validation"', PIPELINE)
+        self.assertIn('key: "firmware-compile-pr"', PIPELINE)
+        self.assertIn('key: "firmware-compile"', PIPELINE)
+        self.assertIn("buildkite-agent artifact upload", PIPELINE)
+        self.assertIn("SHA256SUMS", PIPELINE)
+        self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
+        self.assertIn('if: build.pull_request.id == null && build.branch == "main"', PIPELINE)
+        self.assertNotIn('key: "jarvis-firmware-upload"', PIPELINE)
+        self.assertNotIn("buildkite-agent artifact download", PIPELINE)
+        self.assertNotIn("secrets:", PIPELINE)
+
+    def test_upload_requires_trusted_main_commit_identity(self):
+        self.assertIn('BUILDKITE_BRANCH', UPLOAD)
+        self.assertIn('!= "main"', UPLOAD)
+        self.assertIn('BUILDKITE_COMMIT', UPLOAD)
+        self.assertIn('[0-9a-fA-F]{40,64}', UPLOAD)
+        self.assertNotIn('X-Source-Commit: ${BUILDKITE_COMMIT:-unknown}', UPLOAD)
+
+    def test_master_only_test_mode_is_explicit_and_does_not_change_production_backup_first(self):
+        self.assertIn("SAFE_ELEC_UPLOAD_MODE", UPLOAD)
+        self.assertIn("master-only-test", UPLOAD)
+        self.assertIn('UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"', UPLOAD)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
+        self.assertIn("X-Firmware-Test-Mode: master-only", UPLOAD)
+        self.assertIn("upload_one BACKUP", UPLOAD)
+        self.assertIn("upload_one MAIN", UPLOAD)
+        self.assertIn("no_device_flash", UPLOAD)
+
+    def test_upload_mode_fails_closed_when_not_explicitly_configured(self):
+        self.assertIn('UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"', UPLOAD)
+        self.assertIn('*) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test.', UPLOAD)
+
+    def test_production_stages_backup_before_master_and_master_test_excludes_backup(self):
+        mode_start = UPLOAD.rfind('if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then')
+        production_start = UPLOAD.index('\nelse\n  upload_one BACKUP', mode_start)
+        master_test = UPLOAD[mode_start:production_start]
+        production = UPLOAD[production_start:]
+        self.assertLess(production.index("upload_one BACKUP"), production.index("upload_one MAIN"))
+        self.assertIn("upload_one MAIN", master_test)
+        self.assertNotIn("upload_one BACKUP", master_test)
+        self.assertIn("/firmware/ci-upload", UPLOAD)
+        self.assertIn("no_device_flash", UPLOAD)
+
+    def test_jarvis_hash_sync_is_the_only_runtime_device_token_authority(self):
+        self.assertNotIn("DEVICE_TOKENS_JSON", MAIN_SOURCE)
+        self.assertIn("/api/jarvis/v1/device-credentials/sync", MAIN_SOURCE)
+        self.assertIn("previous_token_hash", MAIN_SOURCE)
+        self.assertIn("previous_token_hash", CREDENTIAL_MIGRATION)
+
+
+    def test_master_only_build_requests_only_master_vault_credentials_and_skips_backup_compile(self):
+        self.assertIn('CREDENTIAL_REQUEST=\'{"device_ids":["SAFE-001"]}\'', COMPILE)
+        self.assertIn('CREDENTIAL_VALIDATION_MODE="master-only-test"', COMPILE)
+        self.assertIn('build_sketch MASTER SAFE-ELEC-MAIN true', COMPILE)
+        self.assertIn('if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then', COMPILE)
+        self.assertIn('test ! -e "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"', COMPILE)
+        validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
+        self.assertIn('mode == "master-only-test"', validator)
+        self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
+
+    def test_master_only_buildkite_artifact_list_excludes_backup(self):
+        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertIn('test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
+
+
+if __name__ == "__main__":
+    unittest.main()
