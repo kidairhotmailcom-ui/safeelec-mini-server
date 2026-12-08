@@ -104,7 +104,13 @@ class FirmwareUploadOidcTests(unittest.TestCase):
     def test_master_only_buildkite_artifact_list_excludes_backup(self):
         self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
-        self.assertIn('test ! -e "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+        self.assertIn('test ! -e "
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
+
+
+if __name__ == "__main__":
+    unittest.main()
+ + '$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
 
 
