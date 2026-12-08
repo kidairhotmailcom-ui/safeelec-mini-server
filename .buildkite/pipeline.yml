@@ -4,8 +4,8 @@ steps:
     command: |
       set -euo pipefail
       python3 --version
-      python3 -m pip install --disable-pip-version-check --target "$PWD/.python-packages" -r requirements.txt
-      export PYTHONPATH="$PWD/.python-packages"
+      python3 -m pip install --disable-pip-version-check --target "$$PWD/.python-packages" -r requirements.txt
+      export PYTHONPATH="$$PWD/.python-packages"
       python3 -c "import flask; print('Flask:', flask.__version__)"
       python3 -m compileall -q main.py tests
       python3 -m unittest discover -s tests -p "test_*.py" -v
@@ -41,11 +41,11 @@ steps:
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
       test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
       sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
-      REPO_ROOT="$PWD"
+      REPO_ROOT="$$PWD"
       cd /tmp/safe-elec-firmware-build/shared
       buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
       buildkite-agent artifact upload "SHA256SUMS"
-      cd "$REPO_ROOT"
+      cd "$$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh
       echo "PASS: MASTER-only image and SHA256SUMS staged through JARVIS Vault/OIDC; BACKUP was not compiled, checked for upload, or uploaded; no device was flashed."
