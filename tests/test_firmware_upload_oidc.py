@@ -57,10 +57,16 @@ class FirmwareUploadOidcTests(unittest.TestCase):
     def test_master_only_test_mode_is_explicit_and_does_not_change_production_backup_first(self):
         self.assertIn("SAFE_ELEC_UPLOAD_MODE", UPLOAD)
         self.assertIn("master-only-test", UPLOAD)
+        self.assertIn('UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"', UPLOAD)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
         self.assertIn("X-Firmware-Test-Mode: master-only", UPLOAD)
         self.assertIn("upload_one BACKUP", UPLOAD)
         self.assertIn("upload_one MAIN", UPLOAD)
         self.assertIn("no_device_flash", UPLOAD)
+
+    def test_upload_mode_fails_closed_when_not_explicitly_configured(self):
+        self.assertIn('UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"', UPLOAD)
+        self.assertIn('*) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test.', UPLOAD)
 
     def test_production_stages_backup_before_master_and_master_test_excludes_backup(self):
         mode_start = UPLOAD.rfind('if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then')
