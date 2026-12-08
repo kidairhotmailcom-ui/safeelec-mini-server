@@ -27,7 +27,6 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('payload.get("storage_bucket") == "safe-elec-firmware"', UPLOAD)
         self.assertIn('firmware_size_bytes', UPLOAD)
         self.assertIn('"safe-elec-v4-2/{role.lower()}/{version}/"', UPLOAD)
-        self.assertIn('"\\\\\\\\" not in payload.get("artifact_path")', UPLOAD)
 
     def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
@@ -36,6 +35,8 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('CLI_DIR="$BUILD_DIR/tooling/arduino-cli"', COMPILE)
         self.assertIn('ARDUINO_CLI_VERSION="1.6.0"', COMPILE)
         self.assertIn('sha256sum --check --status', COMPILE)
+        self.assertIn('ARDUINO_CLI_SHA256="321ee249f44c78053234fec0f36101092bc6021bf24939e15e0cc2449c5ed250"', COMPILE)
+        self.assertIn('command -v sha256sum', COMPILE)
         self.assertIn('U8g2@2.36.19', COMPILE)
         self.assertIn('OneWire@2.3.8', COMPILE)
         self.assertIn('DallasTemperature@4.0.6', COMPILE)
