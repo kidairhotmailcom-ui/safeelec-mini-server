@@ -48,7 +48,8 @@ cleanup() {
 trap cleanup EXIT
 
 # A PR compile proves source compatibility only; it never receives production credentials.
-if [[ -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ]]; then
+if [[ -n "${BUILDKITE_BRANCH:-}" && "${BUILDKITE_BRANCH}" != "main" && -n "${BUILDKITE_BUILD_ID:-}" ]]; then
+  # Non-main Buildkite branch builds are compile-only and use disposable credentials.
   CREDENTIAL_MODE="pr"
 elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
   CREDENTIAL_MODE="jarvis"
