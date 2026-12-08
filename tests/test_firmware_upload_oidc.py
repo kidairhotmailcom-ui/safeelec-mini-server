@@ -102,7 +102,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
 
     def test_master_only_buildkite_artifact_list_excludes_backup(self):
-        self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
         self.assertIn("BUILD_DIR", PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
