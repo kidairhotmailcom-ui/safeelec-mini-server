@@ -19,11 +19,17 @@ steps:
     if: build.pull_request.id != null
     command: |
       set -euo pipefail
+      umask 077
+      export SAFE_ELEC_FIRMWARE_BUILD_DIR="${TMPDIR:-/tmp}/safe-elec-firmware-build-pr.XXXXXX"
+      SAFE_ELEC_FIRMWARE_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/safe-elec-firmware-build-pr.XXXXXX")"
+      export SAFE_ELEC_FIRMWARE_BUILD_DIR
+      trap 'rm -rf "$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
+      BUILD_DIR="$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
-      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
-      test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
-      echo "PASS: PR-only MASTER and BACKUP compile completed; no Vault access, upload, or flash."
+      test -s "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+      test -s "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+      echo "PASS: PR-only MASTER and BACKUP compile completed in isolated temporary storage; no Vault access, upload, or flash."
     timeout_in_minutes: 30
 
   # Trusted main is deliberately MASTER-only for this test cycle. Credentials come from JARVIS Vault via short-lived OIDC.
@@ -34,9 +40,12 @@ steps:
     command: |
       set -euo pipefail
       set +x
+      umask 077
       export SAFE_ELEC_UPLOAD_MODE="master-only-test"
-      export SAFE_ELEC_FIRMWARE_BUILD_DIR="/tmp/safe-elec-firmware-build"
-      BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
+      SAFE_ELEC_FIRMWARE_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/safe-elec-firmware-build-main.XXXXXX")"
+      export SAFE_ELEC_FIRMWARE_BUILD_DIR
+      trap 'rm -rf "$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
+      BUILD_DIR="$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
       test "$$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
