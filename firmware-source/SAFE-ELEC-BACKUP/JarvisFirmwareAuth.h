@@ -13,8 +13,8 @@
 
 static const char JARVIS_PUBLIC_KEY_PEM[] =
 "-----BEGIN PUBLIC KEY-----\n"
-"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEim30CmSWrsIC2bWx8s/XWxJNbvjV\n"
-"ZWw4RTFkFgZArJqAdy9aSI7JnljCsvD04fgkNa1eTT7MAxyDEzLfXX/bbw==\n"
+"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/vjv6OQ4RCH9WSFVQpPZfjPW/TOM\n"
+"G6p1u/fFgsJjIrujkPkil7ji+aW12sgMV7OHfhsXcCQVnEv+Q8MaX/LLMw==\n"
 "-----END PUBLIC KEY-----\n";
 
 static const uint32_t JARVIS_MAX_FIRMWARE_BYTES = 0x140000UL;
