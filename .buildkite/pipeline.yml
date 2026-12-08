@@ -20,11 +20,10 @@ steps:
     command: |
       set -euo pipefail
       umask 077
-      export SAFE_ELEC_FIRMWARE_BUILD_DIR="${TMPDIR:-/tmp}/safe-elec-firmware-build-pr.XXXXXX"
-      SAFE_ELEC_FIRMWARE_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/safe-elec-firmware-build-pr.XXXXXX")"
+      SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d "$${TMPDIR:-/tmp}/safe-elec-firmware-build-pr.XXXXXX")"
       export SAFE_ELEC_FIRMWARE_BUILD_DIR
-      trap 'rm -rf "$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
-      BUILD_DIR="$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
+      trap 'rm -rf "$$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
+      BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
       bash -n scripts/ci-compile-firmware.sh
       bash scripts/ci-compile-firmware.sh
       test -s "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
@@ -42,10 +41,10 @@ steps:
       set +x
       umask 077
       export SAFE_ELEC_UPLOAD_MODE="master-only-test"
-      SAFE_ELEC_FIRMWARE_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/safe-elec-firmware-build-main.XXXXXX")"
+      SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d "$${TMPDIR:-/tmp}/safe-elec-firmware-build-main.XXXXXX")"
       export SAFE_ELEC_FIRMWARE_BUILD_DIR
-      trap 'rm -rf "$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
-      BUILD_DIR="$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
+      trap 'rm -rf "$$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
+      BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
       test "$$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
