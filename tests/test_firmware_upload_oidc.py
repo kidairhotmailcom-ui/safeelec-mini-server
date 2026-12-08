@@ -45,7 +45,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("validate-jarvis-firmware-credentials.py", COMPILE)
         self.assertIn("credential_authority", validator)
         self.assertIn("jarvis_vault", validator)
-        self.assertIn("BUILDKITE_PULL_REQUEST", COMPILE)
+        self.assertIn("BUILDKITE_BUILD_ID", COMPILE)
         self.assertIn("PR_ONLY_", COMPILE)
         self.assertNotIn("SAFE_ELEC_MASTER_DEVICE_TOKEN", COMPILE + PIPELINE)
         self.assertNotIn("SAFE_ELEC_BACKUP_DEVICE_TOKEN", COMPILE + PIPELINE)
@@ -58,6 +58,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
     def test_buildkite_validates_then_compiles_and_oidc_stages_on_trusted_main(self):
         self.assertIn('key: "python-validation"', PIPELINE)
         self.assertIn('key: "firmware-compile-pr"', PIPELINE)
+        self.assertIn('if: build.branch != "main"', PIPELINE)
         self.assertIn('key: "firmware-compile"', PIPELINE)
         self.assertNotIn('key: "firmware-compile-master-only"', PIPELINE)
         self.assertIn('export SAFE_ELEC_UPLOAD_MODE="master-only-test"', PIPELINE)
