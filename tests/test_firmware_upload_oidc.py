@@ -26,6 +26,8 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('"private_artifact_path":', UPLOAD)
         self.assertIn('payload.get("storage_bucket") == "safe-elec-firmware"', UPLOAD)
         self.assertIn('firmware_size_bytes', UPLOAD)
+        self.assertIn('"safe-elec-v4-2/{role.lower()}/{version}/"', UPLOAD)
+        self.assertIn('"\\\\\\\\" not in payload.get("artifact_path")', UPLOAD)
 
     def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
