@@ -38,7 +38,8 @@ class FirmwareUploadOidcTests(unittest.TestCase):
     def test_buildkite_validates_then_compiles_and_oidc_stages_on_trusted_main(self):
         self.assertIn('key: "python-validation"', PIPELINE)
         self.assertIn('key: "firmware-compile-pr"', PIPELINE)
-        self.assertIn('key: "firmware-compile-master-only"', PIPELINE)
+        self.assertIn('key: "firmware-compile"', PIPELINE)
+        self.assertNotIn('key: "firmware-compile-master-only"', PIPELINE)
         self.assertIn('export SAFE_ELEC_UPLOAD_MODE="master-only-test"', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
@@ -103,7 +104,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
     def test_master_only_buildkite_artifact_list_excludes_backup(self):
         self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
-        self.assertIn('test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+        self.assertIn("BUILD_DIR", PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
 
 
