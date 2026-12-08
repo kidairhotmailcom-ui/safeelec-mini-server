@@ -43,7 +43,6 @@ steps:
       sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
       REPO_ROOT="$$PWD"
       cd /tmp/safe-elec-firmware-build/shared
-      buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
       buildkite-agent artifact upload "SHA256SUMS"
       cd "$$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
