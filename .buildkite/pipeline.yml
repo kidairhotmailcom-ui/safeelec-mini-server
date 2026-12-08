@@ -37,7 +37,7 @@ steps:
       export SAFE_ELEC_UPLOAD_MODE="master-only-test"
       export SAFE_ELEC_FIRMWARE_BUILD_DIR="/tmp/safe-elec-firmware-build"
       BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
-      test "$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
+      test "$$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
       test -s "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
@@ -47,7 +47,7 @@ steps:
       cd "$$BUILD_DIR"
       buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
       buildkite-agent artifact upload "SHA256SUMS"
-      cd "$REPO_ROOT"
+      cd "$$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
       SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh
       echo "PASS: MASTER-only image and SHA256SUMS staged through JARVIS Vault/OIDC; BACKUP was not compiled, checked for upload, or uploaded; no device was flashed."
