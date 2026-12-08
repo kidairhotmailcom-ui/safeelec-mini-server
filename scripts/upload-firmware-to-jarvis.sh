@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 set +x
+umask 077
+
+ACTIVE_OIDC_TOKEN=""
+ACTIVE_RESPONSE_FILE=""
+cleanup_upload() {
+  unset ACTIVE_OIDC_TOKEN
+  if [[ -n "$ACTIVE_RESPONSE_FILE" ]]; then
+    rm -f "$ACTIVE_RESPONSE_FILE"
+  fi
+}
+trap cleanup_upload EXIT
+trap 'cleanup_upload; exit 1' HUP INT TERM
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_ROOT="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build}"
@@ -40,7 +52,6 @@ upload_one() {
   local binary="$4"
   local test_mode="${5:-false}"
   local version
-  local oidc_token
   local -a curl_args=()
 
   if [[ ! -s "$binary" ]]; then
@@ -59,22 +70,20 @@ print(match.group(1))
 PY
 )"
 
-  local response_file
-  response_file="$(mktemp)"
-  trap 'rm -f "$response_file"' RETURN
+  ACTIVE_RESPONSE_FILE="$(mktemp "${TMPDIR:-/tmp}/safe-elec-jarvis-response.XXXXXX")"
 
   # Each POST consumes a one-time JARVIS OIDC identity; BACKUP and MAIN must use distinct tokens.
-  oidc_token="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
-  if [[ "${#oidc_token}" -lt 100 ]]; then
+  ACTIVE_OIDC_TOKEN="$(buildkite-agent oidc request-token --audience "https://petchnikka-jarvis-core.onrender.com/api/jarvis/v1/safe-elec/buildkite" --lifetime 300)"
+  if [[ "${#ACTIVE_OIDC_TOKEN}" -lt 100 ]]; then
     echo "ERROR: Buildkite did not return a valid JARVIS OIDC token for $role upload." >&2
-    exit 1
+    return 1
   fi
   echo "Uploading $role firmware ($version, $(wc -c < "$binary") bytes) to JARVIS..."
   curl_args=(
     --fail --silent --show-error
     --connect-timeout 15 --max-time 180
     --request POST
-    --header "Authorization: Bearer ${oidc_token}"
+    --header "Authorization: Bearer ${ACTIVE_OIDC_TOKEN}"
     --header "Content-Type: application/octet-stream"
     --header "X-Firmware-Version: $version"
     --header "X-Firmware-Device-Id: $device_id"
@@ -87,10 +96,11 @@ PY
   if [[ "$test_mode" == "true" ]]; then
     curl_args+=(--header "X-Firmware-Test-Mode: master-only")
   fi
-  curl "${curl_args[@]}" > "$response_file"
-  unset oidc_token
+  curl "${curl_args[@]}" > "$ACTIVE_RESPONSE_FILE"
+  unset ACTIVE_OIDC_TOKEN
+  ACTIVE_OIDC_TOKEN=""
 
-  python3 - "$response_file" "$role" "$device_id" "$version" "$binary" <<'PY'
+  python3 - "$ACTIVE_RESPONSE_FILE" "$role" "$device_id" "$version" "$binary" <<'PY'
 import hashlib, json, pathlib, sys
 response_path, role, device_id, version, binary_path = sys.argv[1:]
 payload = json.loads(pathlib.Path(response_path).read_text(encoding="utf-8"))
@@ -104,6 +114,7 @@ checks = {
     "private_storage": payload.get("storage_private") is True,
     "audit": payload.get("audit_logged") is True,
     "no_device_flash": payload.get("no_device_flash") is True,
+    "private_artifact_path": isinstance(payload.get("artifact_path"), str) and bool(payload.get("artifact_path").strip()),
 }
 failed = [key for key, passed in checks.items() if not passed]
 if failed:
