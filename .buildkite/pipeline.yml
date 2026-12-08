@@ -12,11 +12,11 @@ steps:
       echo "PASS: Python validation and unit tests completed."
     timeout_in_minutes: 10
 
-  # PRs compile both firmware targets with disposable values only; no Vault access, staging, or flash.
+  # Every non-main branch compiles both firmware targets with disposable values only; no Vault access, staging, or flash.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP (PR validation)"
     key: "firmware-compile-pr"
     depends_on: "python-validation"
-    if: build.pull_request.id != null
+    if: build.branch != "main"
     command: |
       set -euo pipefail
       umask 077
