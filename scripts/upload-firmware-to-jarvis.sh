@@ -129,7 +129,7 @@ checks = {
         and payload.get("artifact_path").startswith(f"safe-elec-v4-2/{role.lower()}/{version}/")
         and payload.get("artifact_path").endswith(".bin")
         and ".." not in payload.get("artifact_path")
-        and "\\\\" not in payload.get("artifact_path")
+        and "\\" not in payload.get("artifact_path")
     ),
 }
 failed = [key for key, passed in checks.items() if not passed]
