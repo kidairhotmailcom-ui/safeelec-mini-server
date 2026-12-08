@@ -12,7 +12,7 @@ steps:
       echo "PASS: Python validation and unit tests completed."
     timeout_in_minutes: 10
 
-  # PRs compile with disposable, non-production values. No Vault access or staging.
+  # PRs compile both firmware targets with disposable values only; no Vault access, staging, or flash.
   - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP (PR validation)"
     key: "firmware-compile-pr"
     depends_on: "python-validation"
@@ -26,37 +26,29 @@ steps:
       echo "PASS: PR-only MASTER and BACKUP compile completed; no Vault access, upload, or flash."
     timeout_in_minutes: 30
 
-  # The compile script obtains a short-lived OIDC token and reads credentials directly from JARVIS Vault.
-  - label: ":arduino: Compile SAFE-ELEC MASTER and BACKUP"
-    key: "firmware-compile"
+  # Trusted main is deliberately MASTER-only for this test cycle. Credentials come from JARVIS Vault via short-lived OIDC.
+  - label: ":arduino: Compile and stage SAFE-ELEC MASTER only through JARVIS"
+    key: "firmware-compile-master-only"
     depends_on: "python-validation"
     if: build.pull_request.id == null && build.branch == "main"
     command: |
       set -euo pipefail
       set +x
+      export SAFE_ELEC_UPLOAD_MODE="master-only-test"
+      test "$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
-      bash scripts/ci-compile-firmware.sh
+      SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
       test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin"
-      if [[ "${SAFE_ELEC_UPLOAD_MODE}" == "master-only-test" ]]; then
-        test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
-        sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
-      else
-        test -s "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
-        sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
-      fi
+      test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"
+      sha256sum /tmp/safe-elec-firmware-build/shared/SAFE-ELEC-MAIN.ino.bin > /tmp/safe-elec-firmware-build/shared/SHA256SUMS
       REPO_ROOT="$PWD"
       cd /tmp/safe-elec-firmware-build/shared
-      if [[ "${SAFE_ELEC_UPLOAD_MODE}" == "master-only-test" ]]; then
-        buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
-      else
-        buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin" "SAFE-ELEC-BACKUP.ino.bin"
-      fi
+      buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
       buildkite-agent artifact upload "SHA256SUMS"
       cd "$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
-      bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: MASTER-only test image staged in JARVIS Private Storage; BACKUP was not uploaded and no device was flashed."
+      SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh
+      echo "PASS: MASTER-only image and SHA256SUMS staged through JARVIS Vault/OIDC; BACKUP was not compiled, checked for upload, or uploaded; no device was flashed."
     env:
       SAFE_ELEC_UPLOAD_MODE: "master-only-test"
     timeout_in_minutes: 30
-
