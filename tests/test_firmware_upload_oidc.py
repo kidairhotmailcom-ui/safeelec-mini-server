@@ -38,7 +38,10 @@ class FirmwareUploadOidcTests(unittest.TestCase):
     def test_buildkite_validates_then_compiles_and_oidc_stages_on_trusted_main(self):
         self.assertIn('key: "python-validation"', PIPELINE)
         self.assertIn('key: "firmware-compile-pr"', PIPELINE)
-        self.assertIn('key: "firmware-compile"', PIPELINE)
+        self.assertIn('key: "firmware-compile-master-only"', PIPELINE)
+        self.assertIn('export SAFE_ELEC_UPLOAD_MODE="master-only-test"', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
         self.assertIn("buildkite-agent artifact upload", PIPELINE)
         self.assertIn("SHA256SUMS", PIPELINE)
         self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
