@@ -3,7 +3,8 @@ set -euo pipefail
 set +x
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build/shared}"
+BUILD_ROOT="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build}"
+BUILD_DIR="$BUILD_ROOT/shared"
 API_BASE="${JARVIS_CORE_API_URL:-https://petchnikka-jarvis-core.onrender.com}"
 API_BASE="${API_BASE%/}"
 UPLOAD_URL="${API_BASE}/api/jarvis/v1/safe-elec/firmware/ci-upload"
