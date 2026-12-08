@@ -86,5 +86,21 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("previous_token_hash", CREDENTIAL_MIGRATION)
 
 
+    def test_master_only_build_requests_only_master_vault_credentials_and_skips_backup_compile(self):
+        self.assertIn('CREDENTIAL_REQUEST=\'{"device_ids":["SAFE-001"]}\'', COMPILE)
+        self.assertIn('CREDENTIAL_VALIDATION_MODE="master-only-test"', COMPILE)
+        self.assertIn('build_sketch MASTER SAFE-ELEC-MAIN true', COMPILE)
+        self.assertIn('if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then', COMPILE)
+        self.assertIn('test ! -e "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"', COMPILE)
+        validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
+        self.assertIn('mode == "master-only-test"', validator)
+        self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
+
+    def test_master_only_buildkite_artifact_list_excludes_backup(self):
+        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertIn('test ! -e "/tmp/safe-elec-firmware-build/shared/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-only-test"', PIPELINE)
+
+
 if __name__ == "__main__":
     unittest.main()
