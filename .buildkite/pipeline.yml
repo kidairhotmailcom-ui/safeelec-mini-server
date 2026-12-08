@@ -46,6 +46,8 @@ steps:
       cd "$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
       bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: MASTER and BACKUP compiled, SHA-256 artifacts saved, and images staged in JARVIS Private Storage; no device was flashed."
+      echo "PASS: MASTER-only test image staged in JARVIS Private Storage; BACKUP was not uploaded and no device was flashed."
+    env:
+      SAFE_ELEC_UPLOAD_MODE: "master-only-test"
     timeout_in_minutes: 30
 
