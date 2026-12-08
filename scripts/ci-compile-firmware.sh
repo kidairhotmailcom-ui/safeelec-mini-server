@@ -20,8 +20,8 @@ JARVIS_CREDENTIALS_URL="$JARVIS_BASE/api/jarvis/v1/safe-elec/firmware/ci-credent
 mkdir -p "$CLI_DIR" "$BUILD_DIR" "$ARTIFACT_DIR"
 # Prevent stale artifacts from a previous production/dual-device build leaking into a MASTER-only run.
 rm -f "$ARTIFACT_DIR"/SAFE-ELEC-MAIN.ino.bin "$ARTIFACT_DIR"/SAFE-ELEC-BACKUP.ino.bin "$ARTIFACT_DIR"/SHA256SUMS
-if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
-  echo "curl and tar are required for the pinned firmware build toolchain" >&2
+if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1 || ! command -v sha256sum >/dev/null 2>&1; then
+  echo "curl, tar, and sha256sum are required for the pinned firmware build toolchain" >&2
   exit 1
 fi
 
