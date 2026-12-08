@@ -96,7 +96,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('CREDENTIAL_VALIDATION_MODE="master-only-test"', COMPILE)
         self.assertIn('build_sketch MASTER SAFE-ELEC-MAIN true', COMPILE)
         self.assertIn('if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then', COMPILE)
-        self.assertIn('test ! -e "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"', COMPILE)
+        self.assertIn('test ! -e "' + chr(36) * 2 + 'BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
         self.assertIn('mode == "master-only-test"', validator)
         self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
