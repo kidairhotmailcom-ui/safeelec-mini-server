@@ -28,7 +28,7 @@ steps:
 
   # Trusted main is deliberately MASTER-only for this test cycle. Credentials come from JARVIS Vault via short-lived OIDC.
   - label: ":arduino: Compile and stage SAFE-ELEC MASTER only through JARVIS"
-    key: "firmware-compile-master-only"
+    key: "firmware-compile"
     depends_on: "python-validation"
     if: build.pull_request.id == null && build.branch == "main"
     command: |
