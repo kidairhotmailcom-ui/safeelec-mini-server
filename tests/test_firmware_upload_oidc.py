@@ -17,6 +17,10 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("oidc_token=", UPLOAD)
         self.assertIn('Authorization: Bearer ${oidc_token}', UPLOAD)
         self.assertNotIn("JARVIS_BUILDKITE_OIDC_TOKEN", UPLOAD)
+        self.assertIn("trap cleanup_upload EXIT", UPLOAD)
+        self.assertIn("unset ACTIVE_OIDC_TOKEN", UPLOAD)
+        self.assertIn("ACTIVE_RESPONSE_FILE", UPLOAD)
+        self.assertIn('"private_artifact_path":', UPLOAD)
 
     def test_compile_fetches_credentials_directly_from_jarvis_vault(self):
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
@@ -44,6 +48,9 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
+        self.assertIn("mktemp -d", PIPELINE)
+        self.assertIn("trap 'rm -rf", PIPELINE)
+        self.assertNotIn('/tmp/safe-elec-firmware-build/shared', PIPELINE)
         self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn("SHA256SUMS", PIPELINE)
         self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
