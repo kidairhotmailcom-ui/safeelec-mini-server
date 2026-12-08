@@ -17,7 +17,7 @@ if [[ ! "${BUILDKITE_COMMIT:-}" =~ ^[0-9a-fA-F]{40,64}$ ]]; then
   exit 1
 fi
 
-UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-production}"
+UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"
 case "$UPLOAD_MODE" in
   production|master-only-test) ;;
   *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test." >&2; exit 1 ;;
