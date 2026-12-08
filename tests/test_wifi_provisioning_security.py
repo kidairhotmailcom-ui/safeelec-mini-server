@@ -44,7 +44,7 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertNotIn("Stage BACKUP then MASTER in JARVIS Private Storage", pipeline)
 
         pr_step_start = pipeline.index('key: "firmware-compile-pr"')
-        trusted_step_start = pipeline.index('key: "firmware-compile"', pr_step_start + 1)
+        trusted_step_start = pipeline.index('key: "firmware-compile-master-only"', pr_step_start + 1)
         pr_step = pipeline[pr_step_start:trusted_step_start]
         trusted_main_step = pipeline[trusted_step_start:]
 
