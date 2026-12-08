@@ -29,6 +29,8 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
         self.assertIn("buildkite-agent oidc request-token", COMPILE)
         self.assertIn('curl --config "$OIDC_CURL_CONFIG"', COMPILE)
+        self.assertIn('CLI_DIR="$BUILD_DIR/tooling/arduino-cli"', COMPILE)
+        self.assertNotIn('--header "Authorization: Bearer ${OIDC_TOKEN}"', COMPILE)
         self.assertIn("/firmware/ci-credentials", COMPILE)
         self.assertIn("validate-jarvis-firmware-credentials.py", COMPILE)
         self.assertIn("credential_authority", validator)
