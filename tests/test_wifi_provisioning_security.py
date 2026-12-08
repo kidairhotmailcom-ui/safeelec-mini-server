@@ -28,10 +28,13 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
         ):
             source = (ROOT / relative).read_text(encoding="utf-8")
-            self.assertNotIn('Serial.printf("[WiFi-SETUP] Password:', source)
-            self.assertNotIn("setupApPass.c_str()", source[source.index("void startWifiProvisioningAP()"):source.index("bool authorizeWifiSetup()")].replace("WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str())", ""))
+            self.assertNotIn("[WiFi-SETUP] Password:", source)
+            setup = source[source.index("void startWifiProvisioningAP()"):source.index("bool authorizeWifiSetup()")]
+            self.assertNotIn("setupApPass.c_str()", setup.replace(
+                "WiFi.softAP(setupApSsid.c_str(), setupApPass.c_str())", ""
+            ))
 
-    def test_build_injects_setup_credentials_from_jarvis_and_does_not_stage_private_storage(self):
+    def test_build_injects_setup_credentials_from_jarvis_and_pr_builds_never_stage_private_storage(self):
         script = (ROOT / "scripts/ci-compile-firmware.sh").read_text(encoding="utf-8")
         pipeline = (ROOT / ".buildkite/pipeline.yml").read_text(encoding="utf-8")
         validator = (ROOT / "scripts/validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
@@ -39,8 +42,17 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertIn("backup_setup_ap_password", validator)
         self.assertIn("SAFE_ELEC_SETUP_AP_PASSWORD", script)
         self.assertNotIn("Stage BACKUP then MASTER in JARVIS Private Storage", pipeline)
-        self.assertNotIn("scripts/upload-firmware-to-jarvis.sh", pipeline)
 
+        pr_step_start = pipeline.index('key: "firmware-compile-pr"')
+        trusted_step_start = pipeline.index('key: "firmware-compile"', pr_step_start + 1)
+        pr_step = pipeline[pr_step_start:trusted_step_start]
+        trusted_main_step = pipeline[trusted_step_start:]
+
+        self.assertIn("build.pull_request.id != null", pr_step)
+        self.assertNotIn("scripts/upload-firmware-to-jarvis.sh", pr_step)
+        self.assertNotIn("buildkite-agent oidc request-token", pr_step)
+        self.assertIn('if: build.pull_request.id == null && build.branch == "main"', trusted_main_step)
+        self.assertIn("scripts/upload-firmware-to-jarvis.sh", trusted_main_step)
 
     def test_production_credential_validator_fails_closed(self):
         import json
@@ -92,8 +104,8 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
 
     def test_build_script_invokes_fail_closed_credential_validator(self):
         script = (ROOT / "scripts/ci-compile-firmware.sh").read_text(encoding="utf-8")
-        self.assertIn('scripts/validate-jarvis-firmware-credentials.py', script)
-        self.assertNotIn('len(data[key])', script)
+        self.assertIn("scripts/validate-jarvis-firmware-credentials.py", script)
+        self.assertNotIn("len(data[key])", script)
 
 
 if __name__ == "__main__":
