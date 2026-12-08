@@ -44,7 +44,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
-        self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn("SHA256SUMS", PIPELINE)
         self.assertIn("upload-firmware-to-jarvis.sh", PIPELINE)
         self.assertIn('if: build.pull_request.id == null && build.branch == "main"', PIPELINE)
