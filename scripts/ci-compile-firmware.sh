@@ -44,6 +44,17 @@ if [[ -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false"
   CREDENTIAL_MODE="pr"
 elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
   CREDENTIAL_MODE="jarvis"
+  UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"
+  case "$UPLOAD_MODE" in
+    production|master-only-test) ;;
+    *) echo "SAFE_ELEC_UPLOAD_MODE must be explicitly set on trusted main builds." >&2; exit 1 ;;
+  esac
+  CREDENTIAL_REQUEST='{}'
+  CREDENTIAL_VALIDATION_MODE="production"
+  if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
+    CREDENTIAL_REQUEST='{"device_ids":["SAFE-001"]}'
+    CREDENTIAL_VALIDATION_MODE="master-only-test"
+  fi
   if ! command -v buildkite-agent >/dev/null 2>&1; then
     echo "Buildkite agent is required to obtain a JARVIS OIDC identity." >&2
     exit 1
@@ -59,14 +70,14 @@ elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
     --request POST \
     --header "Authorization: Bearer ${OIDC_TOKEN}" \
     --header "Content-Type: application/json" \
-    --data '{}' \
+    --data "$CREDENTIAL_REQUEST" \
     "$JARVIS_CREDENTIALS_URL" > "$CREDENTIALS_FILE"; then
     unset OIDC_TOKEN
     echo "JARVIS Vault credential request failed; firmware compilation stopped." >&2
     exit 1
   fi
   unset OIDC_TOKEN
-  python3 "$ROOT/scripts/validate-jarvis-firmware-credentials.py" "$CREDENTIALS_FILE"
+  python3 "$ROOT/scripts/validate-jarvis-firmware-credentials.py" "$CREDENTIALS_FILE" "$CREDENTIAL_VALIDATION_MODE"
 else
   echo "Refusing firmware compilation outside a Buildkite PR validation or trusted main build." >&2
   exit 1
@@ -164,8 +175,15 @@ build_sketch() {
 }
 
 build_sketch MASTER SAFE-ELEC-MAIN true
-build_sketch BACKUP SAFE-ELEC-BACKUP false
+if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then
+  build_sketch BACKUP SAFE-ELEC-BACKUP false
+fi
 
 test -s "$ARTIFACT_DIR/SAFE-ELEC-MAIN.ino.bin"
-test -s "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"
-echo "PASS: MASTER and BACKUP firmware sketches compiled independently using ${CREDENTIAL_MODE} credentials."
+if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then
+  test -s "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"
+  echo "PASS: MASTER and BACKUP firmware sketches compiled independently using ${CREDENTIAL_MODE} credentials."
+else
+  test ! -e "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"
+  echo "PASS: MASTER-only firmware compiled using JARVIS Vault credentials; BACKUP credentials and firmware were not accessed."
+fi
