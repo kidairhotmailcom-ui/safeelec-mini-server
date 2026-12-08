@@ -48,7 +48,7 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         pr_step = pipeline[pr_step_start:trusted_step_start]
         trusted_main_step = pipeline[trusted_step_start:]
 
-        self.assertIn("build.pull_request.id != null", pr_step)
+        self.assertIn('build.branch != "main"', pr_step)
         self.assertNotIn("scripts/upload-firmware-to-jarvis.sh", pr_step)
         self.assertNotIn("buildkite-agent oidc request-token", pr_step)
         self.assertIn('if: build.pull_request.id == null && build.branch == "main"', trusted_main_step)

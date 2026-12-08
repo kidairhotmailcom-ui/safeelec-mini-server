@@ -4,12 +4,15 @@ set +x
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLI_DIR="${TMPDIR:-/tmp}/arduino-cli-safe-elec"
 BUILD_DIR="${SAFE_ELEC_FIRMWARE_BUILD_DIR:-${TMPDIR:-/tmp}/safe-elec-firmware-build}"
+CLI_DIR="$BUILD_DIR/tooling/arduino-cli"
 ARTIFACT_DIR="$BUILD_DIR/shared"
 CREDENTIALS_FILE=""
+OIDC_CURL_CONFIG=""
 ESP32_INDEX="https://espressif.github.io/arduino-esp32/package_esp32_index.json"
 FQBN="esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc"
+ARDUINO_CLI_VERSION="1.6.0"
+ARDUINO_CLI_SHA256="321ee249f44c78053234fec0f36101092bc6021bf24939e15e0cc2449c5ed250"
 JARVIS_BASE="https://petchnikka-jarvis-core.onrender.com"
 JARVIS_AUDIENCE="$JARVIS_BASE/api/jarvis/v1/safe-elec/buildkite"
 JARVIS_CREDENTIALS_URL="$JARVIS_BASE/api/jarvis/v1/safe-elec/firmware/ci-credentials"
@@ -17,8 +20,8 @@ JARVIS_CREDENTIALS_URL="$JARVIS_BASE/api/jarvis/v1/safe-elec/firmware/ci-credent
 mkdir -p "$CLI_DIR" "$BUILD_DIR" "$ARTIFACT_DIR"
 # Prevent stale artifacts from a previous production/dual-device build leaking into a MASTER-only run.
 rm -f "$ARTIFACT_DIR"/SAFE-ELEC-MAIN.ino.bin "$ARTIFACT_DIR"/SAFE-ELEC-BACKUP.ino.bin "$ARTIFACT_DIR"/SHA256SUMS
-if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
-  echo "curl and tar are required for the pinned firmware build toolchain" >&2
+if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1 || ! command -v sha256sum >/dev/null 2>&1; then
+  echo "curl, tar, and sha256sum are required for the pinned firmware build toolchain" >&2
   exit 1
 fi
 
@@ -37,12 +40,16 @@ cleanup() {
   if [ -n "$CREDENTIALS_FILE" ]; then
     rm -f "$CREDENTIALS_FILE"
   fi
+  if [ -n "$OIDC_CURL_CONFIG" ]; then
+    rm -f "$OIDC_CURL_CONFIG"
+  fi
   unset OIDC_TOKEN
 }
 trap cleanup EXIT
 
 # A PR compile proves source compatibility only; it never receives production credentials.
-if [[ -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ]]; then
+if [[ -n "${BUILDKITE_BRANCH:-}" && "${BUILDKITE_BRANCH}" != "main" && -n "${BUILDKITE_BUILD_ID:-}" ]]; then
+  # Non-main Buildkite branch builds are compile-only and use disposable credentials.
   CREDENTIAL_MODE="pr"
 elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
   CREDENTIAL_MODE="jarvis"
@@ -68,9 +75,11 @@ elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
     echo "Buildkite did not issue a valid short-lived JARVIS OIDC identity." >&2
     exit 1
   fi
-  if ! curl --fail --silent --show-error --connect-timeout 15 --max-time 45 \
+  OIDC_CURL_CONFIG="$(mktemp "$BUILD_DIR/jarvis-oidc-curl.XXXXXX")"
+  printf 'header = "Authorization: Bearer %s"\n' "$OIDC_TOKEN" > "$OIDC_CURL_CONFIG"
+  chmod 600 "$OIDC_CURL_CONFIG"
+  if ! curl --config "$OIDC_CURL_CONFIG" --fail --silent --show-error --connect-timeout 15 --max-time 45 \
     --request POST \
-    --header "Authorization: Bearer ${OIDC_TOKEN}" \
     --header "Content-Type: application/json" \
     --data "$CREDENTIAL_REQUEST" \
     "$JARVIS_CREDENTIALS_URL" > "$CREDENTIALS_FILE"; then
@@ -79,24 +88,28 @@ elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
     exit 1
   fi
   unset OIDC_TOKEN
+  rm -f "$OIDC_CURL_CONFIG"
+  OIDC_CURL_CONFIG=""
   python3 "$ROOT/scripts/validate-jarvis-firmware-credentials.py" "$CREDENTIALS_FILE" "$CREDENTIAL_VALIDATION_MODE"
 else
   echo "Refusing firmware compilation outside a Buildkite PR validation or trusted main build." >&2
   exit 1
 fi
 
-curl -fsSL https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Linux_64bit.tar.gz \
-  -o "$CLI_DIR/arduino-cli.tar.gz"
-tar -xzf "$CLI_DIR/arduino-cli.tar.gz" -C "$CLI_DIR" arduino-cli
+CLI_ARCHIVE="$CLI_DIR/arduino-cli_${ARDUINO_CLI_VERSION}_Linux_64bit.tar.gz"
+curl -fsSL "https://downloads.arduino.cc/arduino-cli/arduino-cli_${ARDUINO_CLI_VERSION}_Linux_64bit.tar.gz" \
+  -o "$CLI_ARCHIVE"
+printf '%s  %s\n' "$ARDUINO_CLI_SHA256" "$CLI_ARCHIVE" | sha256sum --check --status
+tar -xzf "$CLI_ARCHIVE" -C "$CLI_DIR" arduino-cli
 CLI="$CLI_DIR/arduino-cli"
 
 "$CLI" version
 "$CLI" config init --overwrite
 "$CLI" core update-index --additional-urls "$ESP32_INDEX"
 "$CLI" core install esp32:esp32@3.3.12 --additional-urls "$ESP32_INDEX"
-"$CLI" lib install U8g2
-"$CLI" lib install OneWire
-"$CLI" lib install DallasTemperature
+"$CLI" lib install "U8g2@2.36.19"
+"$CLI" lib install "OneWire@2.3.8"
+"$CLI" lib install "DallasTemperature@4.0.6"
 "$CLI" lib install "ArduinoJson@6.21.5"
 
 write_secrets_header() {
