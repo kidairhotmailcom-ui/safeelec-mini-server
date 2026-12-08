@@ -120,9 +120,17 @@ checks = {
     "firmware_version": payload.get("firmware_version") == version,
     "sha256": payload.get("firmware_sha256") == expected_hash,
     "private_storage": payload.get("storage_private") is True,
+    "storage_bucket": payload.get("storage_bucket") == "safe-elec-firmware",
+    "firmware_size_bytes": payload.get("firmware_size_bytes") == pathlib.Path(binary_path).stat().st_size,
     "audit": payload.get("audit_logged") is True,
     "no_device_flash": payload.get("no_device_flash") is True,
-    "private_artifact_path": isinstance(payload.get("artifact_path"), str) and bool(payload.get("artifact_path").strip()),
+    "private_artifact_path": (
+        isinstance(payload.get("artifact_path"), str)
+        and payload.get("artifact_path").startswith(f"safe-elec-v4-2/{role.lower()}/{version}/")
+        and payload.get("artifact_path").endswith(".bin")
+        and ".." not in payload.get("artifact_path")
+        and "\\\\" not in payload.get("artifact_path")
+    ),
 }
 failed = [key for key, passed in checks.items() if not passed]
 if failed:
