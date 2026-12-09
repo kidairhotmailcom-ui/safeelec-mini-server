@@ -108,7 +108,7 @@ static bool jarvisVerifyFirmwareManifestForDevice(
 
   // Owner-authenticated direct queue is device-bound; SHA-256 verifies file integrity.
   return true;
-
+}
 
 static bool jarvisVerifyFirmwareManifest(
     JsonObjectConst manifest,
