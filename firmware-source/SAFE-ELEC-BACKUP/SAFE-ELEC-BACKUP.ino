@@ -112,7 +112,10 @@ const char* CLOUD_BASE      = "https://safeelec-mini-server.onrender.com";
 const char* CLOUD_ENDPOINT  = "/api/data";
 const char* CLOUD_CONFIG_ENDPOINT = "/api/config";
 
-// Alerts are logged locally; cloud-side delivery is Gmail-only.
+// ⚠️ โทเคนเดิมเคยอยู่ในซอร์สโค้ด — ต้อง revoke แล้วออกใหม่ และอย่าฝังในไฟล์ที่แชร์
+// ⚠️ LINE Notify ตามที่เข้าใจปิดบริการแล้ว (ควรตรวจสอบ) รอตัดสินใจช่องทางแจ้งเตือนใหม่
+const char* LINE_API        = "https://notify-api.line.me/api/notify";
+const char* LINE_TOKEN      = SAFE_ELEC_LINE_TOKEN;
 
 // ⚠️ ล็อกอินหน้าเว็บ/OTA — ต้องเปลี่ยนก่อนใช้งานจริง
 const char* WEB_USER        = SAFE_ELEC_WEB_USER;
@@ -797,8 +800,20 @@ String urlEncode(const String& s) {
 void cloudResult(bool ok, const char* what);
 
 void lineNotifySendNow(const AlertMsg& m) {
-  // No LINE network calls or LINE credentials are used by SAFE-ELEC firmware.
-  Serial.println("[Alert] " + String(m.urgent ? "URGENT: " : "") + String(m.text));
+  if (!LINE_TOKEN || LINE_TOKEN[0] == '\0' || strcmp(LINE_TOKEN, "REPLACE_WITH_NEW_TOKEN") == 0) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (strcmp(LINE_TOKEN, "REPLACE_WITH_NEW_TOKEN") == 0) return;   // ยังไม่ตั้งโทเคนใหม่
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(4000);
+  if (!http.begin(LINE_API)) return;
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.addHeader("Authorization", "Bearer " + String(LINE_TOKEN));
+  String text = String(m.urgent ? "🚨 " : "ℹ️ ") + String(PROVINCE) + " / " + String(BRANCH_ID) + " [" + String(DEVICE_ROLE) + "]\n";
+  text += "รหัส: " + String(DEVICE_ID) + "\n" + String(m.text);
+  int code = http.POST("message=" + urlEncode(text));
+  if (code != 200) Serial.printf("[LINE] ⚠️ ส่งไม่สำเร็จ: %d\n", code);
+  http.end();
 }
 
 // ==============================================================
