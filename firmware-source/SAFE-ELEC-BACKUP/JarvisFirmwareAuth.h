@@ -107,7 +107,7 @@ static bool jarvisVerifyFirmwareManifest(
 
   // Owner-authenticated direct queue is device-bound; SHA-256 verifies file integrity.
   return true;
-
+}
 
 static bool jarvisFirmwarePost(const char* path, const String& payload, int& httpCode) {
   if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32 || WiFi.status() != WL_CONNECTED) return false;
