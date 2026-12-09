@@ -44,16 +44,20 @@ steps:
       SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d "$${TMPDIR:-/tmp}/safe-elec-firmware-build-main.XXXXXX")"
       export SAFE_ELEC_FIRMWARE_BUILD_DIR
       trap 'rm -rf "$$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
-      BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
+      REPO_ROOT="$PWD"
       bash -n scripts/ci-compile-firmware.sh
       bash -n scripts/upload-firmware-to-jarvis.sh
       SAFE_ELEC_UPLOAD_MODE="production" bash scripts/ci-compile-firmware.sh
-      test -s "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-      test -s "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
-      sha256sum "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin" "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" > "$$BUILD_DIR/SHA256SUMS"
-      buildkite-agent artifact upload "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-      buildkite-agent artifact upload "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
-      buildkite-agent artifact upload "$$BUILD_DIR/SHA256SUMS"
+      # Work from the exported temporary build directory so artifact paths are relative;
+      # this avoids Buildkite interpolating a shell-local BUILD_DIR before execution.
+      cd "$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
+      test -s "SAFE-ELEC-BACKUP.ino.bin"
+      test -s "SAFE-ELEC-MAIN.ino.bin"
+      sha256sum "SAFE-ELEC-BACKUP.ino.bin" "SAFE-ELEC-MAIN.ino.bin" > "SHA256SUMS"
+      buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"
+      buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
+      buildkite-agent artifact upload "SHA256SUMS"
+      cd "$REPO_ROOT"
       SAFE_ELEC_UPLOAD_MODE="production" bash scripts/upload-firmware-to-jarvis.sh
       echo "PASS: BACKUP then MASTER staged in JARVIS Private Storage with SHA-256 verification; no device was flashed."
     env:
