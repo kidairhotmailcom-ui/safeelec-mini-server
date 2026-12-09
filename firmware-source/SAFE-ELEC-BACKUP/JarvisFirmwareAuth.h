@@ -77,7 +77,6 @@ static bool jarvisVerifyFirmwareManifest(
   expectedSha256 = manifest["firmware_sha256"] | "";
   const String issuedAt = manifest["issued_at"] | "";
   const String expiresAt = manifest["expires_at"] | "";
-  const String signatureBase64 = manifest["signature"] | "";
   firmwareUrl = "";
   firmwareSize = manifest["firmware_size_bytes"] | 0;
 
