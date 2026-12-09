@@ -5,17 +5,8 @@
 #include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <Update.h>
-#include <mbedtls/base64.h>
-#include <mbedtls/md.h>
-#include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <time.h>
-
-static const char JARVIS_PUBLIC_KEY_PEM[] =
-"-----BEGIN PUBLIC KEY-----\n"
-"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/vjv6OQ4RCH9WSFVQpPZfjPW/TOM\n"
-"G6p1u/fFgsJjIrujkPkil7ji+aW12sgMV7OHfhsXcCQVnEv+Q8MaX/LLMw==\n"
-"-----END PUBLIC KEY-----\n";
 
 static const uint32_t JARVIS_MAX_FIRMWARE_BYTES = 0x140000UL;
 static const char* JARVIS_FIRMWARE_PENDING_PATH = "/api/jarvis/v1/firmware/pending";
