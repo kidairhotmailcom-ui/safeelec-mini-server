@@ -62,6 +62,35 @@ class SharedIotCoreTests(unittest.TestCase):
         self.assertNotIn("payload", snapshot["devices"][0])
 
 
+    def test_auto_iot_water_profile_requires_explicit_id_type_unit_and_calibration(self):
+        missing = main._summarize_auto_iot_water_profile({})
+        self.assertEqual(missing["status"], "missing_or_unverified")
+        self.assertFalse(missing["calibration_configured"])
+        valid = main._summarize_auto_iot_water_profile({
+            "sensor_profile_ids": {"auto_iot_pro": "water-main-v1"},
+            "sensor_profiles": {"auto_iot_pro": {
+                "profile_id": "water-main-v1", "sensor_type": "water_meter",
+                "unit": "L", "liters_per_pulse": 1.0,
+            }},
+        })
+        self.assertEqual(valid["status"], "ready")
+        self.assertTrue(valid["calibration_configured"])
+
+    def test_auto_iot_water_profile_rejects_wrong_type_identity_or_calibration(self):
+        invalid_profiles = [
+            {"profile_id": "wrong-id", "sensor_type": "water_meter", "unit": "L", "liters_per_pulse": 1},
+            {"profile_id": "water-v1", "sensor_type": "electric_meter", "unit": "L", "liters_per_pulse": 1},
+            {"profile_id": "water-v1", "sensor_type": "water_meter", "unit": "L", "liters_per_pulse": 0},
+            {"profile_id": "water-v1", "sensor_type": "water_meter", "unit": "kWh", "liters_per_pulse": 1},
+        ]
+        for profile in invalid_profiles:
+            with self.subTest(profile=profile):
+                result = main._summarize_auto_iot_water_profile({
+                    "sensor_profile_ids": {"auto_iot_pro": "water-v1"},
+                    "sensor_profiles": {"auto_iot_pro": profile},
+                })
+                self.assertEqual(result["status"], "needs_configuration")
+
     def test_auto_iot_refuses_to_read_the_safe_elec_project(self):
         with patch.dict(os.environ, {"AUTO_IOT_PROJECT_KEY": "safe-elec-v4-2"}), \
              patch.object(main, "SAFE_ELEC_PROJECT_KEY", "safe-elec-v4-2"), \
