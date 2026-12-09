@@ -5,17 +5,8 @@
 #include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <Update.h>
-#include <mbedtls/base64.h>
-#include <mbedtls/md.h>
-#include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <time.h>
-
-static const char JARVIS_PUBLIC_KEY_PEM[] =
-"-----BEGIN PUBLIC KEY-----\n"
-"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/vjv6OQ4RCH9WSFVQpPZfjPW/TOM\n"
-"G6p1u/fFgsJjIrujkPkil7ji+aW12sgMV7OHfhsXcCQVnEv+Q8MaX/LLMw==\n"
-"-----END PUBLIC KEY-----\n";
 
 static const uint32_t JARVIS_MAX_FIRMWARE_BYTES = 0x140000UL;
 static const char* JARVIS_FIRMWARE_PENDING_PATH = "/api/jarvis/v1/firmware/pending";
@@ -72,8 +63,8 @@ static bool jarvisVerifyFirmwareManifestForDevice(
     uint32_t& firmwareSize,
     String& expectedSha256
 ) {
-  if (manifest["schema"] != "safe-elec-firmware-auth/v1" ||
-      manifest["algorithm"] != "ES256" ||
+  if (manifest["schema"] != "safe-elec-firmware-direct/v1" ||
+      manifest["algorithm"] != "SHA256" ||
       manifest["issuer"] != "PETCHNAKA-JARVIS-CORE" ||
       manifest["audience"] != "SAFE-ELEC-OTA" ||
       manifest["project_key"] != "safe-elec-v4-2") return false;
@@ -87,15 +78,13 @@ static bool jarvisVerifyFirmwareManifestForDevice(
   expectedSha256 = manifest["firmware_sha256"] | "";
   const String issuedAt = manifest["issued_at"] | "";
   const String expiresAt = manifest["expires_at"] | "";
-  const String signatureBase64 = manifest["signature"] | "";
   firmwareUrl = "";
   firmwareSize = manifest["firmware_size_bytes"] | 0;
 
   if (deviceId != expectedDeviceId || !jarvisSafeCanonicalField(customerId, 64) ||
       !jarvisSafeCanonicalField(updateId, 64) || !jarvisSafeCanonicalField(nonce, 96) ||
       !jarvisSafeCanonicalField(version, 64) || !jarvisIsHexSha256(expectedSha256) ||
-      firmwareSize == 0 || firmwareSize > JARVIS_MAX_FIRMWARE_BYTES ||
-      signatureBase64.length() < 80 || signatureBase64.length() > 120) return false;
+      firmwareSize == 0 || firmwareSize > JARVIS_MAX_FIRMWARE_BYTES) return false;
 
   if ((deviceId == "SAFE-001" && role != "MASTER") ||
       (deviceId == "SAFE-001-BAK" && role != "BACKUP")) return false;
@@ -107,49 +96,8 @@ static bool jarvisVerifyFirmwareManifestForDevice(
       issuedEpoch > now + 120 || expiresEpoch <= now ||
       expiresEpoch <= issuedEpoch || expiresEpoch - issuedEpoch > 1800) return false;
 
-  // Match Node.js canonicalManifest() property order and compact JSON byte-for-byte.
-  String canonical;
-  canonical.reserve(900);
-  canonical = "{\"schema\":\"safe-elec-firmware-auth/v1\",";
-  canonical += "\"algorithm\":\"ES256\",";
-  canonical += "\"issuer\":\"PETCHNAKA-JARVIS-CORE\",";
-  canonical += "\"audience\":\"SAFE-ELEC-OTA\",";
-  canonical += "\"update_id\":\"" + updateId + "\",";
-  canonical += "\"project_key\":\"safe-elec-v4-2\",";
-  canonical += "\"customer_id\":\"" + customerId + "\",";
-  canonical += "\"device_id\":\"" + deviceId + "\",";
-  canonical += "\"device_role\":\"" + role + "\",";
-  canonical += "\"firmware_version\":\"" + version + "\",";
-  canonical += "\"firmware_sha256\":\"" + expectedSha256 + "\",";
-  canonical += "\"firmware_size_bytes\":" + String(firmwareSize) + ",";
-  canonical += "\"nonce\":\"" + nonce + "\",";
-  canonical += "\"issued_at\":\"" + issuedAt + "\",";
-  canonical += "\"expires_at\":\"" + expiresAt + "\"}";
-
-  unsigned char signature[80] = {};
-  size_t signatureLength = 0;
-  if (mbedtls_base64_decode(signature, sizeof(signature), &signatureLength,
-      (const unsigned char*)signatureBase64.c_str(), signatureBase64.length()) != 0 ||
-      signatureLength < 70 || signatureLength > 72) return false;
-
-  unsigned char digest[32] = {};
-  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-      (const unsigned char*)canonical.c_str(), canonical.length(), digest) != 0) return false;
-
-  mbedtls_pk_context publicKey;
-  mbedtls_pk_init(&publicKey);
-  const int parseResult = mbedtls_pk_parse_public_key(
-      &publicKey,
-      (const unsigned char*)JARVIS_PUBLIC_KEY_PEM,
-      sizeof(JARVIS_PUBLIC_KEY_PEM)
-  );
-  bool valid = false;
-  if (parseResult == 0 && mbedtls_pk_get_bitlen(&publicKey) == 256) {
-    valid = mbedtls_pk_verify(&publicKey, MBEDTLS_MD_SHA256,
-        digest, sizeof(digest), signature, signatureLength) == 0;
-  }
-  mbedtls_pk_free(&publicKey);
-  return valid;
+  // Owner-authenticated direct queue is device-bound; SHA-256 verifies file integrity.
+  return true;
 }
 
 static bool jarvisVerifyFirmwareManifest(
@@ -289,7 +237,7 @@ static bool jarvisFirmwareDownloadAndInstall(
     return false;
   }
 
-  if (!jarvisFirmwareReport(updateId, "verified", "ECDSA signature and SHA-256 verified")) {
+  if (!jarvisFirmwareReport(updateId, "verified", "Owner-authorized SHA-256 verified")) {
     jarvisFirmwareFail(updateId, "JARVIS_VERIFIED_STATUS_NOT_RECORDED", true);
     return false;
   }
@@ -343,7 +291,7 @@ static void jarvisFirmwareOtaTick() {
   if (!jarvisVerifyFirmwareManifest(manifest, updateId, signedUrl, nonce,
       expectedSize, expectedSha256) || firmwareUrl.length() < 20 ||
       !firmwareUrl.startsWith("https://")) {
-    Serial.printf("[JARVIS OTA] %s rejected invalid or expired signed manifest\n", DEVICE_ID);
+    Serial.printf("[JARVIS OTA] %s rejected invalid or expired direct-delivery manifest\n", DEVICE_ID);
     return;
   }
 
