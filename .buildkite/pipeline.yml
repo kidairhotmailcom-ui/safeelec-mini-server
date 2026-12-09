@@ -34,7 +34,7 @@ steps:
   # Trusted main compiles both roles with JARVIS Vault/OIDC and stages BACKUP before MASTER.
   # Staging stores private artifacts only; it does not authorize or perform device OTA/flash.
   - label: ":arduino: Compile and stage SAFE-ELEC BACKUP then MASTER through JARVIS"
-    key: "firmware-compile-and-stage"
+    key: "firmware-compile"
     depends_on: "python-validation"
     if: build.pull_request.id == null && build.branch == "main"
     command: |
