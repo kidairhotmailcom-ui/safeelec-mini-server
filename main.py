@@ -324,6 +324,21 @@ app = Flask(__name__)
 def enforce_utf8_html(response):
     if response.mimetype == "text/html":
         response.headers["Content-Type"] = "text/html; charset=utf-8"
+    # Observe standard MASTER OTA requests only; never log headers, tokens,
+    # authorization values, request bodies, or query strings.
+    ota_path = request.path.startswith("/api/jarvis/v1/firmware/") and not request.path.startswith("/api/jarvis/v1/firmware/backup/")
+    if ota_path:
+        device_id = (request.args.get("device_id") or "").strip()
+        if not device_id:
+            payload = request.get_json(silent=True)
+            if isinstance(payload, dict):
+                device_id = str(payload.get("device_id") or "").strip()
+        if device_id == "SAFE-001":
+            print(
+                "[SAFE_ELEC_OTA] direction=device_request"
+                f" device_id={device_id} method={request.method}"
+                f" path={request.path} http_status={response.status_code}"
+            )
     return response
 app.secret_key = os.environ.get("SECRET_KEY", "SAFE-ELEC-2026-SECRET-KEY-CHANGE-ME-PLEASE")
 CORS(app, supports_credentials=True)
@@ -2717,10 +2732,14 @@ def ota_page():
 # ==================================================
 SAFE_ELEC_ALLOWED_DEVICE_IDS = {"SAFE-001", "SAFE-001-BAK"}
 
-def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary=False):
+def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary=False, device_id=None):
+    started_at = time.monotonic()
+    safe_device_id = device_id if device_id == "SAFE-001" else "unknown"
     if not JARVIS_INTEGRATION_TOKEN or len(JARVIS_INTEGRATION_TOKEN) < 32:
+        print(f"[SAFE_ELEC_OTA] direction=upstream device_id={safe_device_id} upstream_status=503 error=JARVIS_INTEGRATION_NOT_CONFIGURED")
         return None, 503, {"ok": False, "error": "JARVIS_INTEGRATION_NOT_CONFIGURED"}
     if not isinstance(device_token, str) or len(device_token) < 32 or len(device_token) > 256:
+        print(f"[SAFE_ELEC_OTA] direction=upstream device_id={safe_device_id} upstream_status=401 error=INVALID_DEVICE_CREDENTIAL")
         return None, 401, {"ok": False, "error": "INVALID_DEVICE_CREDENTIAL"}
     headers = {
         "Authorization": "Bearer " + JARVIS_INTEGRATION_TOKEN,
@@ -2733,6 +2752,11 @@ def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary
             json=payload if payload is not None else None,
             timeout=(8, 45 if binary else 15), allow_redirects=False
         )
+        elapsed_ms = round((time.monotonic() - started_at) * 1000)
+        print("[SAFE_ELEC_OTA] direction=upstream"
+              f" device_id={safe_device_id} method={method}"
+              f" upstream_path={path.split('?', 1)[0]}"
+              f" upstream_status={response.status_code} duration_ms={elapsed_ms}")
         if binary and response.ok:
             return response, response.status_code, None
         try:
@@ -2741,8 +2765,12 @@ def _jarvis_firmware_proxy(method, path, payload=None, device_token=None, binary
             body = {"ok": False, "error": "JARVIS_INVALID_RESPONSE"}
         return response, response.status_code, body
     except requests.Timeout:
+        elapsed_ms = round((time.monotonic() - started_at) * 1000)
+        print(f"[SAFE_ELEC_OTA] direction=upstream device_id={safe_device_id} upstream_status=504 error=JARVIS_REQUEST_TIMEOUT duration_ms={elapsed_ms}")
         return None, 504, {"ok": False, "error": "JARVIS_REQUEST_TIMEOUT"}
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        elapsed_ms = round((time.monotonic() - started_at) * 1000)
+        print(f"[SAFE_ELEC_OTA] direction=upstream device_id={safe_device_id} upstream_status=502 error={type(exc).__name__} duration_ms={elapsed_ms}")
         return None, 502, {"ok": False, "error": "JARVIS_CONNECTION_FAILED"}
 
 
@@ -2754,7 +2782,7 @@ def jarvis_firmware_pending():
         return jsonify({"ok": False, "error": "INVALID_DEVICE_ID"}), 400
     _, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/pending",
-        device_token=request.headers.get("X-Device-Token", "")
+        device_token=request.headers.get("X-Device-Token", ""), device_id=device_id
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
 
@@ -2769,7 +2797,7 @@ def jarvis_firmware_claim():
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/claim",
         {"update_id": data.get("update_id")},
-        device_token=request.headers.get("X-Device-Token", "")
+        device_token=request.headers.get("X-Device-Token", ""), device_id=device_id
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
 
@@ -2785,7 +2813,7 @@ def jarvis_firmware_status():
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/status",
         {"device_id": device_id, "update_id": data.get("update_id"),
          "status": data.get("status"), "message": data.get("message", "")},
-        device_token=request.headers.get("X-Device-Token", "")
+        device_token=request.headers.get("X-Device-Token", ""), device_id=device_id
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
 
@@ -2799,7 +2827,7 @@ def jarvis_firmware_download(update_id):
     upstream, status, body = _jarvis_firmware_proxy(
         "GET", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id +
         "/download/" + update_id,
-        device_token=request.headers.get("X-Device-Token", ""), binary=True
+        device_token=request.headers.get("X-Device-Token", ""), binary=True, device_id=device_id
     )
     if status != 200 or upstream is None:
         return jsonify(body or {"ok": False, "error": "FIRMWARE_DOWNLOAD_FAILED"}), status
