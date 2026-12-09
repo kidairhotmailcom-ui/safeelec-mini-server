@@ -54,10 +54,12 @@ class ServiceCenterTests(unittest.TestCase):
  def test_invalid_ticket_status_rejected(self):
   self.admin(); r=self.client.patch("/api/service-center/tickets/123e4567-e89b-12d3-a456-426614174000",json={"status":"bad"})
   self.assertEqual(r.status_code,400)
- def test_dashboard_full_tab_is_service_center(self):
+ def test_dashboard_full_tab_restores_full_view(self):
   self.customer()
   with patch.object(main,"sync_safe_elec_device_registry"):
    r=self.client.get("/dashboard")
-  self.assertEqual(r.status_code,200); self.assertIn(b'href="/service-center"',r.data)
+  self.assertEqual(r.status_code,200)
+  self.assertIn(b'id="tab-full" onclick="setView(\'full\')"',r.data)
+  self.assertNotIn(b'href="/service-center"',r.data)
 
 if __name__=="__main__":unittest.main()
