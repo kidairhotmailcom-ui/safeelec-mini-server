@@ -31,33 +31,31 @@ steps:
       echo "PASS: PR-only MASTER and BACKUP compile completed in isolated temporary storage; no Vault access, upload, or flash."
     timeout_in_minutes: 30
 
-  # Trusted main is deliberately MASTER-only for this test cycle. Credentials come from JARVIS Vault via short-lived OIDC.
-  - label: ":arduino: Compile and stage SAFE-ELEC MASTER only through JARVIS"
-    key: "firmware-compile"
+  # Trusted main compiles both roles with JARVIS Vault/OIDC and stages BACKUP before MASTER.
+  # Staging stores private artifacts only; it does not authorize or perform device OTA/flash.
+  - label: ":arduino: Compile and stage SAFE-ELEC BACKUP then MASTER through JARVIS"
+    key: "firmware-compile-and-stage"
     depends_on: "python-validation"
     if: build.pull_request.id == null && build.branch == "main"
     command: |
       set -euo pipefail
       set +x
       umask 077
-      export SAFE_ELEC_UPLOAD_MODE="master-only-test"
       SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d "$${TMPDIR:-/tmp}/safe-elec-firmware-build-main.XXXXXX")"
       export SAFE_ELEC_FIRMWARE_BUILD_DIR
       trap 'rm -rf "$$SAFE_ELEC_FIRMWARE_BUILD_DIR"' EXIT
       BUILD_DIR="$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
-      test "$$SAFE_ELEC_UPLOAD_MODE" = "master-only-test"
       bash -n scripts/ci-compile-firmware.sh
-      SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/ci-compile-firmware.sh
-      test -s "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
-      test ! -e "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
-      sha256sum "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" > "$$BUILD_DIR/SHA256SUMS"
-      REPO_ROOT="$$PWD"
-      cd "$$BUILD_DIR"
-      buildkite-agent artifact upload "SHA256SUMS"
-      cd "$$REPO_ROOT"
       bash -n scripts/upload-firmware-to-jarvis.sh
-      SAFE_ELEC_UPLOAD_MODE="master-only-test" bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: MASTER-only image and SHA256SUMS staged through JARVIS Vault/OIDC; BACKUP was not compiled, checked for upload, or uploaded; no device was flashed."
+      SAFE_ELEC_UPLOAD_MODE="production" bash scripts/ci-compile-firmware.sh
+      test -s "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+      test -s "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+      sha256sum "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin" "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" > "$$BUILD_DIR/SHA256SUMS"
+      buildkite-agent artifact upload "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
+      buildkite-agent artifact upload "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+      buildkite-agent artifact upload "$$BUILD_DIR/SHA256SUMS"
+      SAFE_ELEC_UPLOAD_MODE="production" bash scripts/upload-firmware-to-jarvis.sh
+      echo "PASS: BACKUP then MASTER staged in JARVIS Private Storage with SHA-256 verification; no device was flashed."
     env:
-      SAFE_ELEC_UPLOAD_MODE: "master-only-test"
-    timeout_in_minutes: 30
+      SAFE_ELEC_UPLOAD_MODE: "production"
+    timeout_in_minutes: 35
