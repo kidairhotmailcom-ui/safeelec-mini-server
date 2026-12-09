@@ -63,9 +63,10 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn('key: "firmware-compile-master-only"', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="production" bash scripts/ci-compile-firmware.sh', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="production" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
-        self.assertIn('buildkite-agent artifact upload "$$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
-        self.assertIn('buildkite-agent artifact upload "$$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
-        self.assertIn('buildkite-agent artifact upload "$$BUILD_DIR/SHA256SUMS"', PIPELINE)
+        self.assertIn('cd "$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
+        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
+        self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
         trusted_main = PIPELINE.split('label: ":arduino: Compile and stage SAFE-ELEC BACKUP then MASTER through JARVIS"', 1)[1]
         self.assertLess(trusted_main.index('SAFE-ELEC-BACKUP.ino.bin'), trusted_main.index('SAFE-ELEC-MAIN.ino.bin'))
         self.assertIn("mktemp -d", PIPELINE)
