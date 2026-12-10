@@ -134,8 +134,12 @@ else:
     prefix = role.lower()
     wifi_ssid = os.environ.get("SAFE_ELEC_WIFI_SSID", "")
     wifi_pass = os.environ.get("SAFE_ELEC_WIFI_PASS", "")
-    if (not wifi_ssid or len(wifi_ssid.encode("utf-8")) > 32 or len(wifi_pass) > 63
-            or (wifi_pass and len(wifi_pass) < 8)):
+    wifi_ssid_bytes = len(wifi_ssid.encode("utf-8"))
+    wifi_pass_bytes = len(wifi_pass.encode("utf-8"))
+    # Production firmware requires a secured router network and validates
+    # the byte lengths accepted by ESP32 Wi-Fi, not Python character counts.
+    if (not wifi_ssid or not wifi_pass or wifi_ssid_bytes > 32
+            or wifi_pass_bytes < 8 or wifi_pass_bytes > 63):
         raise SystemExit("Protected customer router Wi-Fi credentials are missing or invalid")
     values = {
         "SAFE_ELEC_DEVICE_TOKEN": data[prefix + "_device_token"],
