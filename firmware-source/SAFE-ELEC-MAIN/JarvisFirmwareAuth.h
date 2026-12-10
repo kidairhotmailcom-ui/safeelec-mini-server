@@ -139,6 +139,15 @@ static bool jarvisFirmwareReport(const String& updateId, const char* status, con
   return jarvisFirmwarePost(JARVIS_FIRMWARE_STATUS_PATH, payload, code);
 }
 
+static void jarvisFirmwareReportPreclaimFailure(const String& updateId, const String& reason) {
+  // A valid server-issued UUID is available before claim. Reporting "failed"
+  // from issued is audited by JARVIS without pretending the device claimed it.
+  if (updateId.length() != 36) return;
+  const bool recorded = jarvisFirmwareReport(updateId, "failed", reason);
+  Serial.printf("[JARVIS OTA] %s pre-claim rejection report=%s reason=%s\n",
+      DEVICE_ID, recorded ? "OK" : "PENDING", reason.c_str());
+}
+
 static bool jarvisFirmwareClaim(const String& updateId, int& httpCode) {
   StaticJsonDocument<256> doc;
   doc["device_id"] = DEVICE_ID;
@@ -301,21 +310,27 @@ static void jarvisFirmwareOtaTick() {
       expectedSize, expectedSha256) || firmwareUrl.length() < 20 ||
       !firmwareUrl.startsWith("https://")) {
     Serial.printf("[JARVIS OTA] %s rejected invalid/expired manifest or URL; time=%ld size=%lu\n", DEVICE_ID, (long)time(nullptr), (unsigned long)expectedSize);
+    jarvisFirmwareReportPreclaimFailure(updateId, "PRECLAIM_MANIFEST_OR_URL_REJECTED");
     return;
   }
 
   Preferences prefs;
-  if (!prefs.begin("jarvis-ota", false)) return;
+  if (!prefs.begin("jarvis-ota", false)) {
+    jarvisFirmwareReportPreclaimFailure(updateId, "PRECLAIM_OTA_PREFERENCES_OPEN_FAILED");
+    return;
+  }
   const String previousNonce = prefs.getString("last_nonce", "");
   prefs.end();
   if (nonce == previousNonce) {
     Serial.printf("[JARVIS OTA] %s rejected replayed nonce\n", DEVICE_ID);
+    jarvisFirmwareReportPreclaimFailure(updateId, "PRECLAIM_NONCE_REPLAY");
     return;
   }
 
   int claimHttpCode = 0;
   if (!jarvisFirmwareClaim(updateId, claimHttpCode)) {
     Serial.printf("[JARVIS OTA] %s authorization claim failed HTTP=%d\n", DEVICE_ID, claimHttpCode);
+    jarvisFirmwareReportPreclaimFailure(updateId, "PRECLAIM_CLAIM_FAILED_HTTP_" + String(claimHttpCode));
     return;
   }
   Serial.printf("[JARVIS OTA] %s claim accepted update=%s\n", DEVICE_ID, updateId.c_str());
