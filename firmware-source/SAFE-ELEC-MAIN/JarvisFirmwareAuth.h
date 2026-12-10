@@ -139,14 +139,14 @@ static bool jarvisFirmwareReport(const String& updateId, const char* status, con
   return jarvisFirmwarePost(JARVIS_FIRMWARE_STATUS_PATH, payload, code);
 }
 
-static bool jarvisFirmwareClaim(const String& updateId) {
+static bool jarvisFirmwareClaim(const String& updateId, int& httpCode) {
   StaticJsonDocument<256> doc;
   doc["device_id"] = DEVICE_ID;
   doc["update_id"] = updateId;
   String payload;
   serializeJson(doc, payload);
-  int code = 0;
-  return jarvisFirmwarePost(JARVIS_FIRMWARE_CLAIM_PATH, payload, code);
+  httpCode = 0;
+  return jarvisFirmwarePost(JARVIS_FIRMWARE_CLAIM_PATH, payload, httpCode);
 }
 
 static void jarvisFirmwareFail(const String& updateId, const String& reason, bool abortUpdate) {
@@ -274,6 +274,7 @@ static void jarvisFirmwareOtaTick() {
   http.addHeader("X-Device-Token", SAFE_ELEC_DEVICE_TOKEN);
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
+    Serial.printf("[JARVIS OTA] %s pending HTTP=%d\n", DEVICE_ID, code);
     http.end();
     return;
   }
@@ -281,8 +282,16 @@ static void jarvisFirmwareOtaTick() {
   http.end();
 
   DynamicJsonDocument root(3072);
-  if (deserializeJson(root, response) != DeserializationError::Ok ||
-      !root["ok"].as<bool>() || !root["pending"].as<bool>()) return;
+  const DeserializationError jsonError = deserializeJson(root, response);
+  if (jsonError != DeserializationError::Ok) {
+    Serial.printf("[JARVIS OTA] %s pending JSON parse failed: %s\n", DEVICE_ID, jsonError.c_str());
+    return;
+  }
+  if (!root["ok"].as<bool>()) {
+    Serial.printf("[JARVIS OTA] %s pending rejected by server: %s\n", DEVICE_ID, (const char*)(root["error"] | "UNKNOWN"));
+    return;
+  }
+  if (!root["pending"].as<bool>()) return;
 
   JsonObjectConst manifest = root["authorization"].as<JsonObjectConst>();
   const String firmwareUrl = root["firmware_url"] | "";
@@ -291,7 +300,7 @@ static void jarvisFirmwareOtaTick() {
   if (!jarvisVerifyFirmwareManifest(manifest, updateId, signedUrl, nonce,
       expectedSize, expectedSha256) || firmwareUrl.length() < 20 ||
       !firmwareUrl.startsWith("https://")) {
-    Serial.printf("[JARVIS OTA] %s rejected invalid or expired direct-delivery manifest\n", DEVICE_ID);
+    Serial.printf("[JARVIS OTA] %s rejected invalid/expired manifest or URL; time=%ld size=%lu\n", DEVICE_ID, (long)time(nullptr), (unsigned long)expectedSize);
     return;
   }
 
@@ -304,10 +313,12 @@ static void jarvisFirmwareOtaTick() {
     return;
   }
 
-  if (!jarvisFirmwareClaim(updateId)) {
-    Serial.printf("[JARVIS OTA] %s authorization claim failed\n", DEVICE_ID);
+  int claimHttpCode = 0;
+  if (!jarvisFirmwareClaim(updateId, claimHttpCode)) {
+    Serial.printf("[JARVIS OTA] %s authorization claim failed HTTP=%d\n", DEVICE_ID, claimHttpCode);
     return;
   }
+  Serial.printf("[JARVIS OTA] %s claim accepted update=%s\n", DEVICE_ID, updateId.c_str());
   if (!prefs.begin("jarvis-ota", false)) {
     jarvisFirmwareFail(updateId, "NONCE_STORAGE_UNAVAILABLE", false);
     return;
