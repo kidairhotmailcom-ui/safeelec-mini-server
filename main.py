@@ -2339,7 +2339,7 @@ async function saveZoneLabel(button){
 }
 async function setRelay(deviceId, zone, state, button) {
   const card = button ? button.closest('.item') : null;
-  const buttons = card ? card.querySelectorAll('.relay-btn') : [];
+  const buttons = card ? card.querySelectorAll('.relay-btn[data-zone="'+zone+'"]') : [];
   buttons.forEach(b => b.disabled = true);
   const status = card ? card.querySelector('.relay-status') : null;
   const entry = {state:state, sentAt:Date.now(), status:'pending',
