@@ -12,12 +12,12 @@ Canonical source snapshots for the SAFE-ELEC V4.2-R2 MASTER/BACKUP pair. R2 hard
 The ESP32 does not fetch a Wi-Fi password from the router. It must be provisioned with the router SSID/password. For a local Arduino IDE build, copy each sketch folder's `secrets.example.h` to `secrets.h` in that same folder, then enter the intended router SSID/password in the two `SAFE_ELEC_WIFI_*` macros. Keep the real `secrets.h` files local; `.gitignore` excludes them and they must never be committed.
 
 At boot, each board independently:
-1. Reads its saved router SSID/password from its own NVS namespace `safewifi`.
-2. If NVS has no SSID, bootstraps from the protected `SAFE_ELEC_WIFI_SSID` / `SAFE_ELEC_WIFI_PASS` build values and saves them to NVS.
-3. Connects in Wi-Fi station mode and obtains its address from the router by DHCP.
-4. Opens the protected `SAFE-ELEC-SETUP-...` access point only when no credentials are available or the router connection fails. `192.168.4.1` is the device setup AP address, not the router address.
+1. Reads its saved router SSID/password from its own NVS namespace `safewifi` and tries those credentials first.
+2. If NVS is empty, it bootstraps from protected `SAFE_ELEC_WIFI_SSID` / `SAFE_ELEC_WIFI_PASS` build values. If saved NVS credentials fail and the protected values differ, it tries the protected values as a fallback.
+3. Saves successfully selected credentials to that board's NVS, connects in Wi-Fi station mode, and obtains its address from the router by DHCP.
+4. If the router is unavailable, it keeps the protected `SAFE-ELEC-SETUP-...` access point available and retries the selected router credentials independently. `192.168.4.1` is the device setup AP address, not the router address.
 
-Existing per-device NVS credentials take priority over build-time defaults so customer devices are not silently switched to another router. MASTER and BACKUP each perform this process independently.
+Working per-device NVS credentials take priority, so a customer's device is not silently switched to another router. MASTER and BACKUP each keep their own NVS and run their own reconnect loop.
 
 Buildkite PR validation uses disposable dummy Wi-Fi values only. Trusted production builds require protected router SSID/password environment variables; never add real values to source files, examples, PR descriptions, or build logs.
 
