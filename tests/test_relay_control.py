@@ -201,6 +201,7 @@ class RelayControlTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"]["command_payload"], {
             "zone": "z2", "state": True
         })
+        self.assertEqual(post.call_args.kwargs["json"]["command_type"], "relay_zone")
         self.assertEqual(post.call_args.kwargs["json"]["status"], "pending")
 
     def test_database_command_snapshot_uses_latest_desired_state_per_zone(self):
