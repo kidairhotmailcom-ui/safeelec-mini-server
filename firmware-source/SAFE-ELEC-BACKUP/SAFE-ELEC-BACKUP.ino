@@ -345,7 +345,10 @@ void startWifiProvisioningAP(){
   if (provisioningApActive) return;
   WiFi.mode(WIFI_AP_STA);
   setupApSsid = String("SAFE-ELEC-SETUP-") + String(DEVICE_ID);
-  setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);
+  // Match MASTER: keep the device-scoped setup password loaded from NVS
+  // when a direct/source build has no JARVIS-injected compile-time secret.
+  const String compiledSetupPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);
+  if (compiledSetupPass.length() >= 24) setupApPass = compiledSetupPass;
   if (setupApPass.length() < 24) {
     Serial.println("[WiFi-SETUP] ERROR: device setup credential is not provisioned");
     return;
@@ -377,7 +380,38 @@ void startWifiProvisioningAP(){
   }
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
-void handleWifiSetupPage(){if(!authorizeWifiSetup())return;String h="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='font-family:sans-serif;max-width:520px;margin:30px auto;padding:16px'><h2>SAFE-ELEC Wi-Fi setup</h2><p>Credentials stay on this device and are not sent to the server.</p><form method='POST' action='/wifi'><label>Wi-Fi SSID</label><br><input name='ssid' maxlength='32' required style='width:100%;padding:10px' ><br><br><label>Wi-Fi password</label><br><input name='pass' type='password' maxlength='63' style='width:100%;padding:10px'><br><small>Leave blank only for an open network.</small><br><br><button type='submit'>Save and connect</button></form></body></html>";server.send(200,"text/html; charset=utf-8",h);}
+void handleWifiSetupPage() {
+  if (!authorizeWifiSetup()) return;
+
+  const bool hasDhcpAddress = WiFi.status() == WL_CONNECTED &&
+                              WiFi.localIP() != IPAddress(0, 0, 0, 0);
+  String h = "<!doctype html><html><head><meta charset='utf-8'>";
+  h += "<meta name='viewport' content='width=device-width,initial-scale=1'>";
+  h += "</head><body style='font-family:sans-serif;max-width:520px;margin:30px auto;padding:16px'>";
+  h += "<h2>SAFE-ELEC Wi-Fi setup</h2>";
+  h += "<p>Router credentials are stored only in this device's NVS. They are not sent to JARVIS or the cloud.</p>";
+  h += "<h3>Current device status</h3><ul>";
+  h += wifiCredentialsLoaded ? "<li>Router credentials: saved on this device</li>"
+                             : "<li>Router credentials: not saved</li>";
+  h += hasDhcpAddress ? "<li>Router connection: connected</li>"
+                      : "<li>Router connection: not connected</li>";
+  if (hasDhcpAddress) {
+    h += "<li>DHCP address: ";
+    h += WiFi.localIP().toString();
+    h += "</li><li>Signal: ";
+    h += String(WiFi.RSSI());
+    h += " dBm</li>";
+  }
+  h += "</ul><form method='POST' action='/wifi'>";
+  h += "<label>Router Wi-Fi SSID</label><br>";
+  h += "<input name='ssid' maxlength='32' required autocomplete='off' style='width:100%;padding:10px'>";
+  h += "<br><br><label>Router Wi-Fi password</label><br>";
+  h += "<input name='pass' type='password' maxlength='63' autocomplete='new-password' style='width:100%;padding:10px'>";
+  h += "<br><small>Enter 8-63 characters, or leave blank only for an open network.</small>";
+  h += "<br><br><button type='submit'>Save on this device and connect</button>";
+  h += "</form></body></html>";
+  server.send(200, "text/html; charset=utf-8", h);
+}
 bool wifiSetupConnectPending = false;
 unsigned long wifiSetupConnectStartedAt = 0;
 void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());wifiSetupConnectPending=true;wifiSetupConnectStartedAt=millis();server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait up to 45 seconds. Setup access stays available until connection succeeds.</h3>");}

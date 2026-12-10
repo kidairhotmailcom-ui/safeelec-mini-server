@@ -49,6 +49,56 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertLess(setup.index("compiledSetupPass.length() >= 24"), setup.index("if (setupApPass.length() < 24)"))
         self.assertNotIn('setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);', setup)
 
+    def test_backup_keeps_existing_nvs_setup_password_when_direct_build_has_no_vault_secret(self):
+        source = (ROOT / "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino").read_text(encoding="utf-8")
+        setup = source[source.index("void startWifiProvisioningAP()"):source.index("bool authorizeWifiSetup()")]
+        normalized_source = "".join(source.split())
+        self.assertIn('setupApPass=wifiPreferences.getString("apkey","");', normalized_source)
+        self.assertIn("const String compiledSetupPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);", setup)
+        self.assertIn("if (compiledSetupPass.length() >= 24) setupApPass = compiledSetupPass;", setup)
+        self.assertLess(setup.index("compiledSetupPass.length() >= 24"), setup.index("if (setupApPass.length() < 24)"))
+        self.assertNotIn('setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);', setup)
+
+    def test_router_credentials_are_saved_per_device_and_never_added_to_cloud_config_sync(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            normalized = "".join(source.split())
+            self.assertIn('wifiPreferences.getString("ssid","")', normalized)
+            self.assertIn('wifiPreferences.getString("pass","")', normalized)
+            self.assertIn('wifiPreferences.putString("ssid",ssid)', normalized)
+            self.assertIn('wifiPreferences.putString("pass",pass)', normalized)
+            self.assertIn('wifiSsidRuntime=ssid;wifiPassRuntime=pass;', normalized)
+            self.assertIn('WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());', normalized)
+            sync = source[source.index("void syncConfigFromCloud()"):source.index("void sendCloudStatus()")]
+            self.assertNotIn("wifiSsidRuntime", sync)
+            self.assertNotIn("wifiPassRuntime", sync)
+            self.assertNotIn('doc["ssid"]', sync)
+            self.assertNotIn('doc["pass"]', sync)
+
+    def test_wifi_setup_page_reports_local_saved_and_live_status_without_exposing_secrets(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            start = source.index("void handleWifiSetupPage()")
+            end = source.index("bool wifiSetupConnectPending", start)
+            page = source[start:end]
+            self.assertIn("wifiCredentialsLoaded", page)
+            self.assertIn("Router credentials: saved on this device", page)
+            self.assertIn("Router credentials: not saved", page)
+            self.assertIn("Router connection: connected", page)
+            self.assertIn("Router connection: not connected", page)
+            self.assertIn("WiFi.localIP().toString()", page)
+            self.assertIn("WiFi.RSSI()", page)
+            self.assertIn("autocomplete='new-password'", page)
+            self.assertNotIn("wifiPassRuntime", page)
+            self.assertNotIn("setupApPass", page)
+            self.assertNotIn('name="pass" value=', page)
+
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
             "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
