@@ -419,8 +419,11 @@ void handleWifiSetupPage() {
   h += hasDhcpAddress ? "<li>Router connection: connected</li>"
                       : "<li>Router connection: not connected</li>";
   if (hasDhcpAddress) {
-    h += "<li>DHCP address: " + WiFi.localIP().toString() + "</li>";
-    h += "<li>Signal: " + String(WiFi.RSSI()) + " dBm</li>";
+    h += "<li>DHCP address: ";
+    h += WiFi.localIP().toString();
+    h += "</li><li>Signal: ";
+    h += String(WiFi.RSSI());
+    h += " dBm</li>";
   }
   h += "</ul><form method='POST' action='/wifi'>";
   h += "<label>Router Wi-Fi SSID</label><br>";
