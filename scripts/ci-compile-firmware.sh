@@ -126,15 +126,24 @@ if mode == "pr":
         "SAFE_ELEC_WEB_USER": "pr-validation",
         "SAFE_ELEC_WEB_PASS": ("PR_ONLY_" + suffix + "_web_password_").ljust(48, "y"),
         "SAFE_ELEC_SETUP_AP_PASSWORD": ("PR_ONLY_" + suffix + "_setup_ap_").ljust(32, "z"),
+        "SAFE_ELEC_WIFI_SSID": "PR_ONLY_SAFE_ELEC_WIFI",
+        "SAFE_ELEC_WIFI_PASS": "PR_ONLY_WIFI_PASSWORD_123",
     }
 else:
     data = json.loads(pathlib.Path(credentials_path).read_text(encoding="utf-8"))
     prefix = role.lower()
+    wifi_ssid = os.environ.get("SAFE_ELEC_WIFI_SSID", "")
+    wifi_pass = os.environ.get("SAFE_ELEC_WIFI_PASS", "")
+    if (not wifi_ssid or len(wifi_ssid.encode("utf-8")) > 32 or len(wifi_pass) > 63
+            or (wifi_pass and len(wifi_pass) < 8)):
+        raise SystemExit("Protected customer router Wi-Fi credentials are missing or invalid")
     values = {
         "SAFE_ELEC_DEVICE_TOKEN": data[prefix + "_device_token"],
         "SAFE_ELEC_WEB_USER": data[prefix + "_web_user"],
         "SAFE_ELEC_WEB_PASS": data[prefix + "_web_password"],
         "SAFE_ELEC_SETUP_AP_PASSWORD": data[prefix + "_setup_ap_password"],
+        "SAFE_ELEC_WIFI_SSID": wifi_ssid,
+        "SAFE_ELEC_WIFI_PASS": wifi_pass,
     }
 if any(not isinstance(value, str) or not value or value.startswith("REPLACE_WITH_")
        for value in values.values()):
