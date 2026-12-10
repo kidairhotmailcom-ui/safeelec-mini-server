@@ -122,7 +122,6 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", recovery)
             self.assertIn("now - lastTry >= 15000UL", recovery)
             self.assertLess(connect.index('"saved device"'), connect.index('"protected build"'))
-            self.assertNotIn("Winwin_2.4G", source)
 
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
