@@ -42,7 +42,8 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
     def test_master_keeps_existing_nvs_setup_password_when_direct_build_has_no_vault_secret(self):
         source = (ROOT / "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino").read_text(encoding="utf-8")
         setup = source[source.index("void startWifiProvisioningAP()"):source.index("bool authorizeWifiSetup()")]
-        self.assertIn('setupApPass = wifiPreferences.getString("apkey", "");', source)
+        normalized_source = "".join(source.split())
+        self.assertIn('setupApPass=wifiPreferences.getString("apkey","");', normalized_source)
         self.assertIn("const String compiledSetupPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);", setup)
         self.assertIn("if (compiledSetupPass.length() >= 24) setupApPass = compiledSetupPass;", setup)
         self.assertLess(setup.index("compiledSetupPass.length() >= 24"), setup.index("if (setupApPass.length() < 24)"))
