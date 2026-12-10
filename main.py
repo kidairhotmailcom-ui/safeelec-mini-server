@@ -1355,6 +1355,35 @@ def _summarize_product_bindings(device_rows, required_products=("auto_iot_pro",)
         "devices": per_device,
     }
 
+def _summarize_auto_iot_water_profile(metadata):
+    """Validate an explicitly configured AUTO IoT water-meter profile; never invent calibration."""
+    metadata = metadata if isinstance(metadata, dict) else {}
+    profile_ids = metadata.get("sensor_profile_ids")
+    profile_ids = profile_ids if isinstance(profile_ids, dict) else {}
+    profile_id = str(profile_ids.get("auto_iot_pro") or "").strip()
+    profiles = metadata.get("sensor_profiles")
+    profiles = profiles if isinstance(profiles, dict) else {}
+    profile = profiles.get("auto_iot_pro")
+    profile = profile if isinstance(profile, dict) else {}
+    if not profile_id or not profile:
+        return {"status": "missing_or_unverified", "profile_id": profile_id or None,
+                "sensor_type": None, "unit": None, "calibration_configured": False}
+    configured_id = str(profile.get("profile_id") or "").strip()
+    sensor_type = str(profile.get("sensor_type") or "").strip().lower()
+    unit = str(profile.get("unit") or "").strip()
+    try:
+        liters_per_pulse = float(profile.get("liters_per_pulse"))
+        calibration_valid = liters_per_pulse > 0 and liters_per_pulse < float("inf")
+    except (TypeError, ValueError):
+        calibration_valid = False
+    ready = (configured_id == profile_id and sensor_type == "water_meter"
+             and unit.lower() in {"l", "liter", "liters", "litre", "litres"}
+             and calibration_valid)
+    return {"status": "ready" if ready else "needs_configuration",
+            "profile_id": profile_id, "sensor_type": sensor_type or None,
+            "unit": unit or None, "calibration_configured": calibration_valid}
+
+
 def load_auto_iot_core_snapshot():
     """Read the shared IoT Core project/device registry without SAFE-ELEC field mapping."""
     # AUTO IoT PRO must use its own project key. Never reuse SAFE-ELEC's
@@ -1444,6 +1473,7 @@ def load_auto_iot_core_snapshot():
                 "safe_elec": bool(profile_ids.get("safe_elec")),
                 "auto_iot_pro": bool(profile_ids.get("auto_iot_pro")),
             }
+            auto_iot_sensor_profile = _summarize_auto_iot_water_profile(metadata)
             device_rows.append({
                 "device_key": row.get("device_key"),
                 "display_name": row.get("display_name"),
@@ -1459,6 +1489,7 @@ def load_auto_iot_core_snapshot():
                 "hardware_connection_status": "live" if _iot_activity_is_live(latest_received_by_device.get(row.get("id"))) else "awaiting_hardware",
                 "sensor_profile_references": sensor_profile_references,
                 "sensor_profile_reference_present": any(sensor_profile_references.values()),
+                "auto_iot_sensor_profile": auto_iot_sensor_profile,
                 "product_systems": metadata.get("product_systems")
                     if isinstance(metadata.get("product_systems"), list) else [],
             })
