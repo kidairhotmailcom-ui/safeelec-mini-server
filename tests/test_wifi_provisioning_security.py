@@ -22,6 +22,23 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             self.assertIn("wifiProvisioningTick();", source[source.rfind("void loop()"):])
             self.assertIn("Router connection timed out", source)
 
+
+    def test_v42_r2_pair_uses_independent_wifi_recovery_and_board_uart_labels(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn('"V4.2-R2-MAIN" : "V4.2-R2-BACKUP"', source)
+            self.assertIn("const unsigned long now = millis();", source)
+            self.assertIn("status == WL_CONNECTED && hasDhcpAddress", source)
+            self.assertIn("now - lastTry >= 15000UL", source)
+            self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", source)
+            self.assertIn("INTERBOARD_UART_TX_PIN TX", source)
+            self.assertIn("INTERBOARD_UART_RX_PIN RX", source)
+            self.assertNotIn("GPIO43", source)
+            self.assertNotIn("GPIO44", source)
+
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
             "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",

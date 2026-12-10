@@ -1,5 +1,5 @@
 // ==============================================================
-// SAFE-ELEC — V4.2-R1  (แก้ไขจาก V4.2-FULL-COMPLETE ตามผลตรวจสอบ)
+// SAFE-ELEC — V4.2-R2 (Wi-Fi recovery hardening; board-labelled UART pins)
 // สถานะ: ยังไม่ได้คอมไพล์/ทดสอบกับอุปกรณ์จริง — ดูรายการ "ต้องยืนยัน" ท้ายคำตอบ
 //
 // หลักการแก้ไข
@@ -40,10 +40,10 @@
 #define SAFE_ELEC_SETUP_AP_PASSWORD ""
 #endif
 
-// ROM UART1 uses the board TX/RX pins GPIO43/44. Keep Serial on the
-// ESP32-S3 Hardware CDC/JTAG USB interface, never UART0 on those pins.
+// Keep diagnostic Serial on the ESP32-S3 Hardware CDC/JTAG USB interface.
+// Inter-board UART uses the board-provided TX/RX symbols below; do not hard-code GPIO numbers.
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || !ARDUINO_USB_CDC_ON_BOOT || !defined(ARDUINO_USB_MODE) || !ARDUINO_USB_MODE
-#error "SAFE-ELEC requires USBMode=hwcdc so Serial does not share GPIO43/44 with BACKUP ROM UART1."
+#error "SAFE-ELEC requires USBMode=hwcdc for the USB diagnostic Serial interface."
 #endif
 
 // ==============================================================
@@ -111,7 +111,7 @@ void logEvent(uint8_t code, int16_t val = 0);
 // ==============================================================
 // ข้อมูลอุปกรณ์ / เครือข่าย
 // ==============================================================
-const char* SYS_VER         = IS_MAIN_DEVICE ? "V4.2-R1-MAIN" : "V4.2-R1-BACKUP";
+const char* SYS_VER         = IS_MAIN_DEVICE ? "V4.2-R2-MAIN" : "V4.2-R2-BACKUP";
 const char* PROVINCE        = "ขอนแก่น";
 const char* BRANCH_ID       = "CUST-0891";
 const char* DEVICE_ID       = IS_MAIN_DEVICE ? "SAFE-001" : "SAFE-001-BAK";
@@ -1601,7 +1601,43 @@ void printNetworkIdentity(const char* event) {
   Serial.printf("[NET] RSSI=%d dBm\n", WiFi.RSSI());
 }
 
-void wifiTick(){static bool wasUp=false;static unsigned long lastTry=0;wl_status_t st=WiFi.status();bool up=st==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0);if(up&&!wasUp){wasUp=true;logEvent(EV_WIFI_UP);printNetworkIdentity("WIFI_CONNECTED_WITH_DHCP_IP");if(provisioningApActive){WiFi.softAPdisconnect(true);provisioningApActive=false;WiFi.mode(WIFI_STA);Serial.println("[WiFi-SETUP] Setup AP stopped after site connection");}}if(!up&&wasUp){wasUp=false;logEvent(EV_WIFI_DOWN);Serial.println("[WiFi] DHCP address lost or disconnected");}if(!wifiCredentialsLoaded){if(!provisioningApActive)startWifiProvisioningAP();return;}if(st==WL_DISCONNECTED&&(lastTry==0||millis()-lastTry>=15000UL)){lastTry=millis();WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());Serial.println("[WiFi] Reconnect using device-local credentials");}}
+void wifiTick() {
+  static bool wasUp = false;
+  static unsigned long lastTry = 0;
+  const unsigned long now = millis();
+  const wl_status_t status = WiFi.status();
+  const bool hasDhcpAddress = WiFi.localIP() != IPAddress(0, 0, 0, 0);
+  const bool up = status == WL_CONNECTED && hasDhcpAddress;
+
+  if (up && !wasUp) {
+    wasUp = true;
+    logEvent(EV_WIFI_UP);
+    printNetworkIdentity("WIFI_CONNECTED_WITH_DHCP_IP");
+    if (provisioningApActive) {
+      WiFi.softAPdisconnect(true);
+      provisioningApActive = false;
+      WiFi.mode(WIFI_STA);
+      Serial.println("[WiFi-SETUP] Setup AP stopped after site connection");
+    }
+  } else if (!up && wasUp) {
+    wasUp = false;
+    logEvent(EV_WIFI_DOWN);
+    Serial.printf("[WiFi] Link lost: status=%d; waiting for independent reconnect\\n", (int)status);
+  }
+
+  if (!wifiCredentialsLoaded) {
+    if (!provisioningApActive) startWifiProvisioningAP();
+    return;
+  }
+
+  // Recover from every disconnected/no-DHCP state, not only WL_DISCONNECTED.
+  // This keeps MASTER networking independent from BACKUP power or heartbeat state.
+  if (!up && (lastTry == 0 || now - lastTry >= 15000UL)) {
+    lastTry = now;
+    Serial.printf("[WiFi] Retry with device-local credentials; status=%d\\n", (int)status);
+    WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());
+  }
+}
 
 // ==============================================================
 // คลาวด์ (รันใน task แยก)
