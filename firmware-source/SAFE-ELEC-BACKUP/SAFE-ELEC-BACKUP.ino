@@ -345,7 +345,10 @@ void startWifiProvisioningAP(){
   if (provisioningApActive) return;
   WiFi.mode(WIFI_AP_STA);
   setupApSsid = String("SAFE-ELEC-SETUP-") + String(DEVICE_ID);
-  setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);
+  // Match MASTER: keep the device-scoped setup password loaded from NVS
+  // when a direct/source build has no JARVIS-injected compile-time secret.
+  const String compiledSetupPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);
+  if (compiledSetupPass.length() >= 24) setupApPass = compiledSetupPass;
   if (setupApPass.length() < 24) {
     Serial.println("[WiFi-SETUP] ERROR: device setup credential is not provisioned");
     return;
