@@ -504,19 +504,20 @@ void connectProvisionedWiFi(){
     if (tryRouterWiFi(wifiSsidRuntime, wifiPassRuntime, "saved device")) return;
     if (hasBuildCredentials &&
         (buildSsid != wifiSsidRuntime || buildPass != wifiPassRuntime)) {
+      // Make the protected values the retry target as well; wifiTick() must
+      // not keep retrying stale NVS credentials after this fallback fails.
+      wifiSsidRuntime = buildSsid;
+      wifiPassRuntime = buildPass;
       Serial.println("[WiFi] Saved credentials failed; trying protected router credentials");
       if (tryRouterWiFi(buildSsid, buildPass, "protected build")) {
         if (saveWifiCredentialsToNvs(buildSsid, buildPass)) {
-          wifiSsidRuntime = buildSsid;
-          wifiPassRuntime = buildPass;
           Serial.println("[WiFi] Updated router credentials saved to device NVS");
         } else {
           Serial.println("[WiFi] WARNING: connected, but could not update router credentials in NVS");
-          wifiSsidRuntime = buildSsid;
-          wifiPassRuntime = buildPass;
         }
         return;
       }
+      Serial.println("[WiFi] Protected router attempt failed; background retry will keep using protected values");
     }
   } else if (hasBuildCredentials) {
     // First boot / erased NVS: use the protected router values and persist them.
