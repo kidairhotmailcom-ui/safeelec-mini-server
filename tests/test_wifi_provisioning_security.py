@@ -59,6 +59,25 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertLess(setup.index("compiledSetupPass.length() >= 24"), setup.index("if (setupApPass.length() < 24)"))
         self.assertNotIn('setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);', setup)
 
+    def test_router_credentials_are_saved_per_device_and_never_added_to_cloud_config_sync(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            normalized = "".join(source.split())
+            self.assertIn('wifiPreferences.getString("ssid","")', normalized)
+            self.assertIn('wifiPreferences.getString("pass","")', normalized)
+            self.assertIn('wifiPreferences.putString("ssid",ssid)', normalized)
+            self.assertIn('wifiPreferences.putString("pass",pass)', normalized)
+            self.assertIn('wifiSsidRuntime=ssid;wifiPassRuntime=pass;', normalized)
+            self.assertIn('WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());', normalized)
+            sync = source[source.index("void syncConfigFromCloud()"):source.index("void sendCloudStatus()")]
+            self.assertNotIn("wifiSsidRuntime", sync)
+            self.assertNotIn("wifiPassRuntime", sync)
+            self.assertNotIn('doc["ssid"]', sync)
+            self.assertNotIn('doc["pass"]', sync)
+
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
             "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
