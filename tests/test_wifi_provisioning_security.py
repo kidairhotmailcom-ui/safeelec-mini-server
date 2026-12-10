@@ -78,6 +78,27 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             self.assertNotIn('doc["ssid"]', sync)
             self.assertNotIn('doc["pass"]', sync)
 
+    def test_wifi_setup_page_reports_local_saved_and_live_status_without_exposing_secrets(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            start = source.index("void handleWifiSetupPage()")
+            end = source.index("bool wifiSetupConnectPending", start)
+            page = source[start:end]
+            self.assertIn("wifiCredentialsLoaded", page)
+            self.assertIn("Router credentials: saved on this device", page)
+            self.assertIn("Router credentials: not saved", page)
+            self.assertIn("Router connection: connected", page)
+            self.assertIn("Router connection: not connected", page)
+            self.assertIn("WiFi.localIP().toString()", page)
+            self.assertIn("WiFi.RSSI()", page)
+            self.assertIn("autocomplete='new-password'", page)
+            self.assertNotIn("wifiPassRuntime", page)
+            self.assertNotIn("setupApPass", page)
+            self.assertNotIn('name="pass" value=', page)
+
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
             "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
