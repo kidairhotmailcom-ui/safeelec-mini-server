@@ -1,6 +1,6 @@
 # SAFE-ELEC firmware source
 
-Canonical source snapshots for the SAFE-ELEC MASTER/BACKUP pair.
+Canonical source snapshots for the SAFE-ELEC V4.2-R2 MASTER/BACKUP pair. R2 hardens independent Wi-Fi recovery and removes stale GPIO43/44 assumptions from the MASTER USB/UART build guard. The OTA binary drop area remains in `firmware/`; these editable sketches are kept separately here.
 
 ## Sketches
 
