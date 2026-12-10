@@ -1606,6 +1606,10 @@ void printNetworkIdentity(const char* event) {
 }
 
 void wifiTick() {
+  // The provisioning state machine owns the first 45-second connection attempt.
+  // Do not restart WiFi.begin() while that attempt is still in progress.
+  if (wifiSetupConnectPending) return;
+
   static bool wasUp = false;
   static unsigned long lastTry = 0;
   const unsigned long now = millis();
@@ -1639,6 +1643,9 @@ void wifiTick() {
   if (!up && (lastTry == 0 || now - lastTry >= 15000UL)) {
     lastTry = now;
     Serial.printf("[WiFi] Retry with device-local credentials; status=%d\\n", (int)status);
+    // After a failed setup attempt the radio is AP-only. Restore AP+STA
+    // so the setup page stays reachable while the router connection retries.
+    WiFi.mode(provisioningApActive ? WIFI_AP_STA : WIFI_STA);
     WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());
   }
 }
