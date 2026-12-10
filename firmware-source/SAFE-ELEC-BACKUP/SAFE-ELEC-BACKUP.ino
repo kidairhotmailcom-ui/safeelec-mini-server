@@ -1,5 +1,5 @@
 // ==============================================================
-// SAFE-ELEC — V4.2-R1  (แก้ไขจาก V4.2-FULL-COMPLETE ตามผลตรวจสอบ)
+// SAFE-ELEC — V4.2-R2 (Wi-Fi recovery hardening; board-labelled UART pins)
 // สถานะ: ยังไม่ได้คอมไพล์/ทดสอบกับอุปกรณ์จริง — ดูรายการ "ต้องยืนยัน" ท้ายคำตอบ
 //
 // หลักการแก้ไข
@@ -101,7 +101,7 @@ void logEvent(uint8_t code, int16_t val = 0);
 // ==============================================================
 // ข้อมูลอุปกรณ์ / เครือข่าย
 // ==============================================================
-const char* SYS_VER         = IS_MAIN_DEVICE ? "V4.2-R1-MAIN" : "V4.2-R1-BACKUP";
+const char* SYS_VER         = IS_MAIN_DEVICE ? "V4.2-R2-MAIN" : "V4.2-R2-BACKUP";
 const char* PROVINCE        = "ขอนแก่น";
 const char* BRANCH_ID       = "CUST-0891";
 const char* DEVICE_ID       = IS_MAIN_DEVICE ? "SAFE-001" : "SAFE-001-BAK";
@@ -1516,7 +1516,42 @@ void checkTimerSchedule() {
 // ==============================================================
 // Wi-Fi (เชื่อมต่อกลับอัตโนมัติ ไม่บล็อก)
 // ==============================================================
-void wifiTick(){static bool wasUp=false;static unsigned long lastTry=0;bool up=WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0);if(up&&!wasUp){wasUp=true;logEvent(EV_WIFI_UP);if(provisioningApActive){WiFi.softAPdisconnect(true);provisioningApActive=false;WiFi.mode(WIFI_STA);Serial.println("[WiFi-SETUP] Setup AP stopped after site connection");}}if(!up&&wasUp){wasUp=false;logEvent(EV_WIFI_DOWN);}if(!wifiCredentialsLoaded){if(!provisioningApActive)startWifiProvisioningAP();return;}if(!up&&millis()-lastTry>=15000UL){lastTry=millis();Serial.println("[WiFi] Reconnecting using device-local credentials");WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());}}
+void wifiTick() {
+  static bool wasUp = false;
+  static unsigned long lastTry = 0;
+  const unsigned long now = millis();
+  const wl_status_t status = WiFi.status();
+  const bool hasDhcpAddress = WiFi.localIP() != IPAddress(0, 0, 0, 0);
+  const bool up = status == WL_CONNECTED && hasDhcpAddress;
+
+  if (up && !wasUp) {
+    wasUp = true;
+    logEvent(EV_WIFI_UP);
+    if (provisioningApActive) {
+      WiFi.softAPdisconnect(true);
+      provisioningApActive = false;
+      WiFi.mode(WIFI_STA);
+      Serial.println("[WiFi-SETUP] Setup AP stopped after site connection");
+    }
+  } else if (!up && wasUp) {
+    wasUp = false;
+    logEvent(EV_WIFI_DOWN);
+    Serial.printf("[WiFi] Link lost: status=%d; waiting for independent reconnect\\n", (int)status);
+  }
+
+  if (!wifiCredentialsLoaded) {
+    if (!provisioningApActive) startWifiProvisioningAP();
+    return;
+  }
+
+  // Retry on disconnected, failed, or connected-without-DHCP states.
+  // BACKUP networking remains local and does not depend on MASTER availability.
+  if (!up && (lastTry == 0 || now - lastTry >= 15000UL)) {
+    lastTry = now;
+    Serial.printf("[WiFi] Retry with device-local credentials; status=%d\\n", (int)status);
+    WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());
+  }
+}
 
 // ==============================================================
 // คลาวด์ (รันใน task แยก)
