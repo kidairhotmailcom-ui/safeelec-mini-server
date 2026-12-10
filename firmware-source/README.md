@@ -1,13 +1,25 @@
 # SAFE-ELEC firmware source
 
-Canonical source snapshots for the SAFE-ELEC V4.2-R2 MASTER/BACKUP pair. R2 hardens independent Wi-Fi recovery and removes stale GPIO43/44 assumptions from the MASTER USB/UART build guard. The OTA binary drop area remains in `firmware/`; these editable sketches are kept separately here.
+Canonical source snapshots for the SAFE-ELEC MASTER/BACKUP pair.
 
 ## Sketches
 
 - `SAFE-ELEC-MAIN/` — MASTER firmware for `SAFE-001`
 - `SAFE-ELEC-BACKUP/` — BACKUP firmware for `SAFE-001-BAK`
 
-Each sketch folder contains its required local headers and a `secrets.example.h`. Copy that example to `secrets.h` in the same folder, then fill in the private device token, Wi-Fi credentials, LINE token, and web login values locally. **Never commit `secrets.h` or real credentials.**
+## Router Wi-Fi credentials
+
+The ESP32 does not fetch a Wi-Fi password from the router. It must be provisioned with the router SSID/password. For a local Arduino IDE build, copy each sketch folder's `secrets.example.h` to `secrets.h` in that same folder, then enter the intended router SSID/password in the two `SAFE_ELEC_WIFI_*` macros. Keep the real `secrets.h` files local; `.gitignore` excludes them and they must never be committed.
+
+At boot, each board independently:
+1. Reads its saved router SSID/password from its own NVS namespace `safewifi`.
+2. If NVS has no SSID, bootstraps from the protected `SAFE_ELEC_WIFI_SSID` / `SAFE_ELEC_WIFI_PASS` build values and saves them to NVS.
+3. Connects in Wi-Fi station mode and obtains its address from the router by DHCP.
+4. Opens the protected `SAFE-ELEC-SETUP-...` access point only when no credentials are available or the router connection fails. `192.168.4.1` is the device setup AP address, not the router address.
+
+Existing per-device NVS credentials take priority over build-time defaults so customer devices are not silently switched to another router. MASTER and BACKUP each perform this process independently.
+
+Buildkite PR validation uses disposable dummy Wi-Fi values only. Trusted production builds require protected router SSID/password environment variables; never add real values to source files, examples, PR descriptions, or build logs.
 
 ## Build configuration
 
