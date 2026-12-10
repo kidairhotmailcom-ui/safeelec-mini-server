@@ -49,6 +49,16 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertLess(setup.index("compiledSetupPass.length() >= 24"), setup.index("if (setupApPass.length() < 24)"))
         self.assertNotIn('setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);', setup)
 
+    def test_backup_keeps_existing_nvs_setup_password_when_direct_build_has_no_vault_secret(self):
+        source = (ROOT / "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino").read_text(encoding="utf-8")
+        setup = source[source.index("void startWifiProvisioningAP()"):source.index("bool authorizeWifiSetup()")]
+        normalized_source = "".join(source.split())
+        self.assertIn('setupApPass=wifiPreferences.getString("apkey","");', normalized_source)
+        self.assertIn("const String compiledSetupPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);", setup)
+        self.assertIn("if (compiledSetupPass.length() >= 24) setupApPass = compiledSetupPass;", setup)
+        self.assertLess(setup.index("compiledSetupPass.length() >= 24"), setup.index("if (setupApPass.length() < 24)"))
+        self.assertNotIn('setupApPass = String(SAFE_ELEC_SETUP_AP_PASSWORD);', setup)
+
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
             "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
