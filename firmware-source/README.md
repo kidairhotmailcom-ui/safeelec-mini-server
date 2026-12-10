@@ -11,11 +11,13 @@ Each sketch folder contains its required local headers and a `secrets.example.h`
 
 ## Build configuration
 
-Use the existing ESP32-S3 USB CDC configuration:
+Use the same ESP32-S3 USB CDC FQBN as the authoritative Buildkite script (`scripts/ci-compile-firmware.sh`):
 
 ```text
-esp32:esp32:esp32s3usbotg:USBMode=hwcdc,PartitionScheme=default
+esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc
 ```
+
+Buildkite pins Arduino CLI 1.6.0 and ESP32 core 3.3.12. Keep this documentation synchronized with the script; do not substitute a different board target or USB/CDC option without compiling and validating both MASTER and BACKUP.
 
 Required external Arduino libraries: U8g2, OneWire, DallasTemperature, and ArduinoJson 6.x. ESP32 core libraries provide Wi-Fi, HTTP, WebServer, EEPROM, Update, and related APIs.
 
