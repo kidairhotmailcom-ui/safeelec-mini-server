@@ -362,6 +362,15 @@ WebServer server(80);
 Preferences wifiPreferences;
 String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
+// Wi-Fi event callbacks run on a separate FreeRTOS task; keep callback work minimal.
+volatile uint32_t wifiLastDisconnectReason = 0;
+volatile uint32_t wifiDisconnectEventCount = 0;
+void safeElecWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    wifiLastDisconnectReason = (uint32_t)info.wifi_sta_disconnected.reason;
+    wifiDisconnectEventCount++;
+  }
+}
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
 bool saveWifiCredentialsToNvs(const String& ssid, const String& pass) {
   if (!wifiPreferences.begin("safewifi", false)) return false;
@@ -484,8 +493,13 @@ void handleWifiSetupSave() {
   if (!wifiPreferences.begin("safewifi", false)) { server.send(500, "text/plain", "NVS open failed"); return; }
   size_t sw = wifiPreferences.putString("ssid", ssid);
   size_t pw = wifiPreferences.putString("pass", pass);
+  const String savedSsid = wifiPreferences.getString("ssid", "");
+  const String savedPass = wifiPreferences.getString("pass", "");
+  const bool readBackOk = (savedSsid == ssid && savedPass == pass);
   wifiPreferences.end();
-  if (sw == 0 || (pass.length() > 0 && pw == 0)) { server.send(500, "text/plain", "NVS save failed"); return; }
+  if (sw == 0 || (pass.length() > 0 && pw == 0) || !readBackOk) {
+    server.send(500, "text/plain", "NVS save/read-back verification failed"); return;
+  }
   wifiSsidRuntime = ssid; wifiPassRuntime = pass; wifiCredentialsLoaded = true;
   wifiSetupConnected = false; wifiSetupTimedOut = false; wifiSetupConnectedIp = ""; wifiSetupLastStatus = -1;
   WiFi.disconnect(false, false); WiFi.mode(WIFI_AP_STA);
@@ -497,11 +511,11 @@ void handleWifiSetupSave() {
 void handleWifiSetupStatus() {
   if (!authorizeWifiSetup()) return;
   if (wifiSetupConnected) {
-    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\",\"status\":" + String((int)WiFi.status()) + "}");
+    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\",\"status\":" + String((int)WiFi.status()) + ",\\\"disconnect_reason\\\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
   } else if (wifiSetupTimedOut) {
-    server.send(200, "application/json", String("{\"state\":\"failed\",\"status\":") + String(wifiSetupLastStatus) + "}");
+    server.send(200, "application/json", String("{\"state\":\"failed\",\"status\":") + String(wifiSetupLastStatus) + ",\\\"disconnect_reason\\\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
   } else {
-    server.send(200, "application/json", String("{\"state\":\"connecting\",\"status\":") + String((int)WiFi.status()) + "}");
+    server.send(200, "application/json", String("{\"state\":\"connecting\",\"status\":") + String((int)WiFi.status()) + ",\\\"disconnect_reason\\\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
   }
 }
 void wifiProvisioningTick() {
@@ -513,7 +527,7 @@ void wifiProvisioningTick() {
   }
   if (wifiSetupConnectPending && millis() - wifiSetupConnectStartedAt >= 45000UL) {
     wifiSetupLastStatus = (int)WiFi.status();
-    Serial.printf("[WiFi-SETUP] Connection timeout; final wl_status_t=%d; DHCP=%s\n", wifiSetupLastStatus, WiFi.localIP() == IPAddress(0, 0, 0, 0) ? "NO" : "YES");
+    Serial.printf("[WiFi-SETUP] Connection timeout; wl_status_t=%d; disconnect_reason=%lu; disconnect_events=%lu; DHCP=%s\n", wifiSetupLastStatus, (unsigned long)wifiLastDisconnectReason, (unsigned long)wifiDisconnectEventCount, WiFi.localIP() == IPAddress(0, 0, 0, 0) ? "NO" : "YES");
     WiFi.disconnect(false, false); WiFi.mode(WIFI_AP);
     wifiSetupConnectPending = false; wifiSetupTimedOut = true;
     Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
@@ -1739,7 +1753,15 @@ void wifiTick() {
     wasUp = true;
     logEvent(EV_WIFI_UP);
     printNetworkIdentity("WIFI_CONNECTED_WITH_DHCP_IP");
-    if (provisioningApActive) {
+    if (wifiSetupTimedOut && provisioningApActive) {
+      wifiSetupConnected = true;
+      wifiSetupTimedOut = false;
+      wifiSetupConnectedIp = WiFi.localIP().toString();
+      wifiSetupConnectedAt = now;
+      wifiSetupLastStatus = -1;
+      Serial.printf("[WiFi-SETUP] Background retry connected; DHCP IP: %s\n", wifiSetupConnectedIp.c_str());
+    }
+    if (provisioningApActive && !wifiSetupConnected) {
       WiFi.softAPdisconnect(true);
       provisioningApActive = false;
       WiFi.mode(WIFI_STA);
@@ -1968,8 +1990,9 @@ void sendCloudStatus() {
     Serial.println("[CLOUD] ✅ ส่งสถานะเรียบร้อย");
     cloudResult(true, "status");
   } else {
+    Serial.printf("[CLOUD] Status POST rejected/failed; HTTP=%d\n", code);
     if (forceRelayReport) relayTelemetryForce = true;
-    cloudResult(code > 0 && code < 500, "status");
+    cloudResult(false, "status");
   }
 }
 
@@ -2026,7 +2049,8 @@ void checkCloudCommand() {
     }
     cloudResult(true, "command");
   } else {
-    cloudResult(httpCode > 0 && httpCode < 500, "command");
+    Serial.printf("[CLOUD] Command GET rejected/failed; HTTP=%d\n", httpCode);
+    cloudResult(false, "command");
   }
   http.end();
 }
@@ -3210,6 +3234,7 @@ void setup() {
   u8g2.drawStr(4, 34, "Booting...");
   u8g2.sendBuffer();
 
+  WiFi.onEvent(safeElecWiFiEvent, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   connectProvisionedWiFi();
 
   if (strcmp(WEB_PASS, "CHANGE_ME_NOW") == 0) Serial.println("[WEB] ⚠️ local admin password placeholder detected; use JARVIS management only.");
