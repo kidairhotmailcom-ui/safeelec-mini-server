@@ -429,9 +429,14 @@ void startWifiProvisioningAP(){
   }
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
+void handleDeviceRoot() {
+  // The setup AP root URL (192.168.4.1/) must open the provisioning page.
+  if (provisioningApActive) { handleWifiSetupPage(); return; }
+  handleRoot();
+}
+
 void handleWifiSetupPage() {
   if (!authorizeWifiSetup()) return;
-
   const bool hasDhcpAddress = WiFi.status() == WL_CONNECTED &&
                               WiFi.localIP() != IPAddress(0, 0, 0, 0);
   String h = "<!doctype html><html><head><meta charset='utf-8'>";
@@ -440,45 +445,81 @@ void handleWifiSetupPage() {
   h += "<h2>SAFE-ELEC Wi-Fi setup</h2>";
   h += "<p>Router credentials are stored only in this device's NVS. They are not sent to JARVIS or the cloud.</p>";
   h += "<h3>Current device status</h3><ul>";
-  h += wifiCredentialsLoaded ? "<li>Router credentials: saved on this device</li>"
-                             : "<li>Router credentials: not saved</li>";
-  h += hasDhcpAddress ? "<li>Router connection: connected</li>"
-                      : "<li>Router connection: not connected</li>";
+  h += wifiCredentialsLoaded ? "<li>Router credentials: saved on this device</li>" : "<li>Router credentials: not saved</li>";
+  h += hasDhcpAddress ? "<li>Router connection: connected</li>" : "<li>Router connection: not connected</li>";
   if (hasDhcpAddress) {
-    h += "<li>DHCP address: ";
-    h += WiFi.localIP().toString();
-    h += "</li><li>Signal: ";
-    h += String(WiFi.RSSI());
-    h += " dBm</li>";
+    h += "<li>DHCP address: " + WiFi.localIP().toString() + "</li><li>Signal: " + String(WiFi.RSSI()) + " dBm</li>";
   }
   h += "</ul><form method='POST' action='/wifi'>";
-  h += "<label>Router Wi-Fi SSID</label><br>";
-  h += "<input name='ssid' maxlength='32' required autocomplete='off' style='width:100%;padding:10px'>";
-  h += "<br><br><label>Router Wi-Fi password</label><br>";
-  h += "<input name='pass' type='password' maxlength='63' autocomplete='new-password' style='width:100%;padding:10px'>";
+  h += "<label>Router Wi-Fi SSID</label><br><input name='ssid' maxlength='32' required autocomplete='off' style='width:100%;padding:10px'>";
+  h += "<br><br><label>Router Wi-Fi password</label><br><input name='pass' type='password' maxlength='63' autocomplete='new-password' style='width:100%;padding:10px'>";
   h += "<br><small>Enter 8-63 characters, or leave blank only for an open network.</small>";
-  h += "<br><br><button type='submit'>Save on this device and connect</button>";
-  h += "</form></body></html>";
+  h += "<br><br><button type='submit'>Save on this device and connect</button></form>";
+  h += "<div id='wifi-result' role='status' style='margin-top:18px'></div>";
+  h += "<script>const box=document.getElementById('wifi-result');";
+  h += "if(location.search.includes('connecting=1')){box.textContent='บันทึกแล้ว กำลังเชื่อมต่อเราเตอร์ (รอได้สูงสุด 45 วินาที)...';";
+  h += "let n=0;const poll=async()=>{try{const r=await fetch('/wifi/status',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);const s=await r.json();";
+  h += "if(s.state==='connected'){box.textContent='เชื่อมต่อสำเร็จแล้ว IP ของอุปกรณ์: '+s.ip+' ';const a=document.createElement('a');a.href='http://'+s.ip+'/';a.textContent='เปิดหน้าอุปกรณ์ผ่านเราเตอร์';box.appendChild(a);return;}";
+  h += "if(s.state==='failed'){box.textContent='เชื่อมต่อไม่สำเร็จภายใน 45 วินาที; จุดกระจายสัญญาณตั้งค่ายังคงเปิดอยู่ กรุณาตรวจสอบเราเตอร์แล้วลองใหม่';return;}";
+  h += "box.textContent='กำลังเชื่อมต่อ... '+(++n*2)+' วินาที';}catch(e){box.textContent='กำลังรอสถานะจากอุปกรณ์...';}setTimeout(poll,2000);};poll();}</script>";
+  h += "</body></html>";
   server.send(200, "text/html; charset=utf-8", h);
 }
 bool wifiSetupConnectPending = false;
+bool wifiSetupConnected = false;
+bool wifiSetupTimedOut = false;
 unsigned long wifiSetupConnectStartedAt = 0;
-void handleWifiSetupSave(){if(!authorizeWifiSetup())return;if(!server.hasArg("ssid")||!server.hasArg("pass")){server.send(400,"text/plain","Missing SSID/password");return;}String ssid=server.arg("ssid"),pass=server.arg("pass");ssid.trim();if(ssid.length()==0||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400,"text/plain","SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi");return;}if(!wifiPreferences.begin("safewifi",false)){server.send(500,"text/plain","NVS open failed");return;}size_t sw=wifiPreferences.putString("ssid",ssid),pw=wifiPreferences.putString("pass",pass);wifiPreferences.end();if(sw==0||(pass.length()>0&&pw==0)){server.send(500,"text/plain","NVS save failed");return;}wifiSsidRuntime=ssid;wifiPassRuntime=pass;wifiCredentialsLoaded=true;WiFi.disconnect(false,false);WiFi.mode(WIFI_AP_STA);WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());wifiSetupConnectPending=true;wifiSetupConnectStartedAt=millis();server.send(200,"text/html; charset=utf-8","<meta charset='utf-8'><h3>Wi-Fi saved locally. Connecting; wait up to 45 seconds. Setup access stays available until connection succeeds.</h3>");}
-void wifiProvisioningTick(){
-  if(!wifiSetupConnectPending)return;
-  if(WiFi.status()==WL_CONNECTED && WiFi.localIP()!=IPAddress(0,0,0,0)){
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    provisioningApActive=false;
-    wifiSetupConnectPending=false;
-    Serial.printf("[WiFi-SETUP] Router connected; setup AP closed; DHCP IP: %s\n",WiFi.localIP().toString().c_str());
-    return;
+unsigned long wifiSetupConnectedAt = 0;
+String wifiSetupConnectedIp;
+
+void handleWifiSetupSave() {
+  if (!authorizeWifiSetup()) return;
+  if (!server.hasArg("ssid") || !server.hasArg("pass")) { server.send(400, "text/plain", "Missing SSID/password"); return; }
+  String ssid = server.arg("ssid"), pass = server.arg("pass");
+  ssid.trim();
+  if (ssid.length() == 0 || ssid.length() > 32 || pass.length() > 63 || (pass.length() > 0 && pass.length() < 8)) {
+    server.send(400, "text/plain", "SSID 1-32 chars; password 8-63 chars or blank for open Wi-Fi"); return;
   }
-  if(millis()-wifiSetupConnectStartedAt>=45000UL){
-    WiFi.disconnect(false,false);
-    WiFi.mode(WIFI_AP);
-    wifiSetupConnectPending=false;
+  if (!wifiPreferences.begin("safewifi", false)) { server.send(500, "text/plain", "NVS open failed"); return; }
+  size_t sw = wifiPreferences.putString("ssid", ssid);
+  size_t pw = wifiPreferences.putString("pass", pass);
+  wifiPreferences.end();
+  if (sw == 0 || (pass.length() > 0 && pw == 0)) { server.send(500, "text/plain", "NVS save failed"); return; }
+  wifiSsidRuntime = ssid; wifiPassRuntime = pass; wifiCredentialsLoaded = true;
+  wifiSetupConnected = false; wifiSetupTimedOut = false; wifiSetupConnectedIp = "";
+  WiFi.disconnect(false, false); WiFi.mode(WIFI_AP_STA);
+  WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());
+  wifiSetupConnectPending = true; wifiSetupConnectStartedAt = millis();
+  server.sendHeader("Location", "/wifi?connecting=1", true);
+  server.send(303, "text/plain", "Wi-Fi credentials saved locally. Connecting.");
+}
+void handleWifiSetupStatus() {
+  if (!authorizeWifiSetup()) return;
+  if (wifiSetupConnected) {
+    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\"}");
+  } else if (wifiSetupTimedOut) {
+    server.send(200, "application/json", "{\"state\":\"failed\"}");
+  } else {
+    server.send(200, "application/json", "{\"state\":\"connecting\"}");
+  }
+}
+void wifiProvisioningTick() {
+  if (wifiSetupConnectPending && WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+    wifiSetupConnectedIp = WiFi.localIP().toString();
+    wifiSetupConnected = true; wifiSetupTimedOut = false;
+    wifiSetupConnectedAt = millis(); wifiSetupConnectPending = false;
+    Serial.printf("[WiFi-SETUP] Router connected; DHCP IP: %s\n", wifiSetupConnectedIp.c_str());
+  }
+  if (wifiSetupConnectPending && millis() - wifiSetupConnectStartedAt >= 45000UL) {
+    WiFi.disconnect(false, false); WiFi.mode(WIFI_AP);
+    wifiSetupConnectPending = false; wifiSetupTimedOut = true;
     Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
+  }
+  // Keep setup AP alive so the phone can receive the DHCP result.
+  if (wifiSetupConnected && millis() - wifiSetupConnectedAt >= 60000UL) {
+    WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA);
+    provisioningApActive = false; wifiSetupConnected = false;
+    Serial.println("[WiFi-SETUP] Setup AP closed after result was available");
   }
 }
 void connectProvisionedWiFi(){
@@ -3172,7 +3213,8 @@ void setup() {
 
   server.on("/wifi", HTTP_GET, handleWifiSetupPage);
   server.on("/wifi", HTTP_POST, handleWifiSetupSave);
-  server.on("/", handleRoot);
+  server.on("/wifi/status", HTTP_GET, handleWifiSetupStatus);
+  server.on("/", handleDeviceRoot);
   server.on("/relay", HTTP_POST, handleRelaySet);
   server.on("/cut", handleCutRelay);
   server.on("/settimer", HTTP_POST, handleSetTimer);
