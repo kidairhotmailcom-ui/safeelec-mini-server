@@ -37,7 +37,7 @@ fi
 UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"
 case "$UPLOAD_MODE" in
   production|master-only-test|master-first-production) ;;
-  *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test." >&2; exit 1 ;;
+  *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production, master-only-test, or master-first-production." >&2; exit 1 ;;
 esac
 if [[ "$UPLOAD_MODE" == "master-only-test" && ( "${BUILDKITE_BRANCH:-}" != "main" || -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ) ]]; then
   echo "ERROR: MASTER-only test uploads are allowed only from a trusted main build." >&2
