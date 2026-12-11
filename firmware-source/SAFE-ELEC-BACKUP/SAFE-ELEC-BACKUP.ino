@@ -1592,7 +1592,7 @@ void wifiTick() {
   } else if (!up && wasUp) {
     wasUp = false;
     logEvent(EV_WIFI_DOWN);
-    Serial.printf("[WiFi] Link lost: status=%d; waiting for independent reconnect\\n", (int)status);
+    Serial.printf("[WiFi] Link lost: status=%d; waiting for independent reconnect\n", (int)status);
   }
 
   if (!wifiCredentialsLoaded) {
@@ -1604,7 +1604,7 @@ void wifiTick() {
   // BACKUP networking remains local and does not depend on MASTER availability.
   if (!up && (lastTry == 0 || now - lastTry >= 15000UL)) {
     lastTry = now;
-    Serial.printf("[WiFi] Retry with device-local credentials; status=%d\\n", (int)status);
+    Serial.printf("[WiFi] Retry with device-local credentials; status=%d\n", (int)status);
     // After a failed setup attempt the radio is AP-only. Restore AP+STA
     // so the setup page stays reachable while the router connection retries.
     WiFi.mode(provisioningApActive ? WIFI_AP_STA : WIFI_STA);
@@ -2032,7 +2032,7 @@ void handleRelaySet() {
   }
   const bool targetState = (stateArg == "ON");
   const bool ok = setRelayZoneSrc(zone, targetState, SRC_MANUAL);
-  Serial.printf("[WEB] Z%d = %s %s\\n", zone + 1, stateArg.c_str(), ok ? "APPLIED" : "REJECTED");
+  Serial.printf("[WEB] Z%d = %s %s\n", zone + 1, stateArg.c_str(), ok ? "APPLIED" : "REJECTED");
   if (!ok) {
     server.send(409, "text/plain; charset=utf-8", "บอร์ดปฏิเสธคำสั่ง (ตรวจ Safety/สถานะควบคุม)");
     return;
@@ -2224,7 +2224,7 @@ void oledBeginWithAddressScan() {
     for (uint8_t address = 0x08; address <= 0x77; ++address) {
       Wire.beginTransmission(address);
       if (Wire.endTransmission() == 0) {
-        Serial.printf("[OLED] I2C device ACK at 0x%02X\\n", address);
+        Serial.printf("[OLED] I2C device ACK at 0x%02X\n", address);
         if (address == 0x3C) found3C = true;
         if (address == 0x3D) found3D = true;
       }
