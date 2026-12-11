@@ -20,7 +20,7 @@ Each board independently:
 
 MASTER and BACKUP have separate NVS storage. Provisioning one board does not provision the other. Do not put customer router credentials in `secrets.h`, GitHub, Buildkite variables, firmware binaries, or cloud configuration sync.
 
-The Setup AP password is a separate device credential. Trusted Buildkite builds obtain it from JARVIS Vault and inject it into a temporary `secrets.h`; the build removes that file and intermediate compiled objects during cleanup. Do not print or expose the Setup AP password in firmware logs or OLED output.
+The Setup AP password is a separate device credential. Trusted Buildkite builds obtain it from JARVIS Vault and inject it into a temporary `secrets.h`; the build removes that file and intermediate compiled objects during cleanup. Do not print or expose the Setup AP password in firmware logs or OLED output. The owner can retrieve the selected board's Setup AP SSID/password from the owner-only Setup Wi-Fi credential panel in JARVIS Command Center after connecting the Owner Token; the lookup is audited and returned with no-store headers.
 
 ## Build configuration
 
