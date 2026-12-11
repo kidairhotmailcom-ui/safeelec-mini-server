@@ -471,6 +471,7 @@ bool wifiSetupTimedOut = false;
 unsigned long wifiSetupConnectStartedAt = 0;
 unsigned long wifiSetupConnectedAt = 0;
 String wifiSetupConnectedIp;
+int wifiSetupLastStatus = -1;
 
 void handleWifiSetupSave() {
   if (!authorizeWifiSetup()) return;
@@ -486,7 +487,7 @@ void handleWifiSetupSave() {
   wifiPreferences.end();
   if (sw == 0 || (pass.length() > 0 && pw == 0)) { server.send(500, "text/plain", "NVS save failed"); return; }
   wifiSsidRuntime = ssid; wifiPassRuntime = pass; wifiCredentialsLoaded = true;
-  wifiSetupConnected = false; wifiSetupTimedOut = false; wifiSetupConnectedIp = "";
+  wifiSetupConnected = false; wifiSetupTimedOut = false; wifiSetupConnectedIp = ""; wifiSetupLastStatus = -1;
   WiFi.disconnect(false, false); WiFi.mode(WIFI_AP_STA);
   WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());
   wifiSetupConnectPending = true; wifiSetupConnectStartedAt = millis();
@@ -511,6 +512,8 @@ void wifiProvisioningTick() {
     Serial.printf("[WiFi-SETUP] Router connected; DHCP IP: %s\n", wifiSetupConnectedIp.c_str());
   }
   if (wifiSetupConnectPending && millis() - wifiSetupConnectStartedAt >= 45000UL) {
+    wifiSetupLastStatus = (int)WiFi.status();
+    Serial.printf("[WiFi-SETUP] Connection timeout; final wl_status_t=%d; DHCP=%s\\n", wifiSetupLastStatus, WiFi.localIP() == IPAddress(0, 0, 0, 0) ? "NO" : "YES");
     WiFi.disconnect(false, false); WiFi.mode(WIFI_AP);
     wifiSetupConnectPending = false; wifiSetupTimedOut = true;
     Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
