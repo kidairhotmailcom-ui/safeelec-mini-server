@@ -40,13 +40,15 @@ class MasterWifiRecoveryRegressionTests(unittest.TestCase):
         self.assertEqual(status.count("disconnect_reason"), 3)
         self.assertEqual(status.count("disconnect_count"), 3)
 
-    def test_background_retry_keeps_setup_ap_until_result_window(self):
+    def test_wifi_tick_matches_master_board_ap_shutdown_behavior(self):
         tick = self.source.split("void wifiTick()", 1)[1].split(
             "// ==============================================================", 1
         )[0]
-        self.assertIn("wifiSetupTimedOut && provisioningApActive", tick)
-        self.assertIn("wifiSetupConnected = true", tick)
-        self.assertIn("provisioningApActive && !wifiSetupConnected", tick)
+        self.assertIn("if (provisioningApActive)", tick)
+        self.assertIn("WiFi.softAPdisconnect(true)", tick)
+        self.assertIn('Serial.println("[WiFi-SETUP] Setup AP stopped after site connection")', tick)
+        self.assertNotIn("wifiSetupTimedOut && provisioningApActive", tick)
+        self.assertNotIn("provisioningApActive && !wifiSetupConnected", tick)
 
     def test_cloud_http_errors_are_never_marked_success(self):
         status = self.source.split("void sendCloudStatus() {", 1)[1].split(
