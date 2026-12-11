@@ -1753,15 +1753,7 @@ void wifiTick() {
     wasUp = true;
     logEvent(EV_WIFI_UP);
     printNetworkIdentity("WIFI_CONNECTED_WITH_DHCP_IP");
-    if (wifiSetupTimedOut && provisioningApActive) {
-      wifiSetupConnected = true;
-      wifiSetupTimedOut = false;
-      wifiSetupConnectedIp = WiFi.localIP().toString();
-      wifiSetupConnectedAt = now;
-      wifiSetupLastStatus = -1;
-      Serial.printf("[WiFi-SETUP] Background retry connected; DHCP IP: %s\n", wifiSetupConnectedIp.c_str());
-    }
-    if (provisioningApActive && !wifiSetupConnected) {
+    if (provisioningApActive) {
       WiFi.softAPdisconnect(true);
       provisioningApActive = false;
       WiFi.mode(WIFI_STA);
