@@ -36,12 +36,6 @@
 #ifndef SAFE_ELEC_SETUP_AP_PASSWORD
 #define SAFE_ELEC_SETUP_AP_PASSWORD ""
 #endif
-#ifndef SAFE_ELEC_WIFI_SSID
-#define SAFE_ELEC_WIFI_SSID ""
-#endif
-#ifndef SAFE_ELEC_WIFI_PASS
-#define SAFE_ELEC_WIFI_PASS ""
-#endif
 
 // ==============================================================
 // ตัวเลือกนโยบาย (ยังรอการยืนยันจากเจ้าของระบบ — ค่าตั้งต้นคือพฤติกรรมเดิม/ปลอดภัยไว้ก่อน)
@@ -465,54 +459,20 @@ void wifiProvisioningTick(){
   }
 }
 void connectProvisionedWiFi(){
+  // Router credentials belong to this board's NVS, never to the shared firmware image.
   WiFi.persistent(false);
   WiFi.setAutoReconnect(true);
   loadWifiCredentials();
 
-  const String buildSsid = String(SAFE_ELEC_WIFI_SSID);
-  const String buildPass = String(SAFE_ELEC_WIFI_PASS);
-  const bool hasBuildCredentials =
-      buildSsid.length() > 0 && buildSsid.length() <= 32 &&
-      (buildPass.length() == 0 || (buildPass.length() >= 8 && buildPass.length() <= 63));
-
-  // Try the board's saved router credentials first. If they no longer work,
-  // try this firmware's protected site credentials before falling back to AP.
-  if (wifiCredentialsLoaded) {
-    if (tryRouterWiFi(wifiSsidRuntime, wifiPassRuntime, "saved device")) return;
-    if (hasBuildCredentials &&
-        (buildSsid != wifiSsidRuntime || buildPass != wifiPassRuntime)) {
-      // Make the protected values the retry target as well; wifiTick() must
-      // not keep retrying stale NVS credentials after this fallback fails.
-      wifiSsidRuntime = buildSsid;
-      wifiPassRuntime = buildPass;
-      Serial.println("[WiFi] Saved credentials failed; trying protected router credentials");
-      if (tryRouterWiFi(buildSsid, buildPass, "protected build")) {
-        if (saveWifiCredentialsToNvs(buildSsid, buildPass)) {
-          Serial.println("[WiFi] Updated router credentials saved to device NVS");
-        } else {
-          Serial.println("[WiFi] WARNING: connected, but could not update router credentials in NVS");
-        }
-        return;
-      }
-      Serial.println("[WiFi] Protected router attempt failed; background retry will keep using protected values");
-    }
-  } else if (hasBuildCredentials) {
-    // First boot / erased NVS: use the protected router values and persist them.
-    wifiSsidRuntime = buildSsid;
-    wifiPassRuntime = buildPass;
-    wifiCredentialsLoaded = true;
-    if (saveWifiCredentialsToNvs(buildSsid, buildPass)) {
-      Serial.println("[WiFi] Protected router credentials saved to device NVS");
-    } else {
-      Serial.println("[WiFi] WARNING: NVS save failed; will retry using protected build credentials");
-    }
-    if (tryRouterWiFi(buildSsid, buildPass, "protected build")) return;
+  if (wifiCredentialsLoaded &&
+      tryRouterWiFi(wifiSsidRuntime, wifiPassRuntime, "saved device")) {
+    return;
   }
 
   if (!wifiCredentialsLoaded) {
-    Serial.println("[WiFi] No router credentials available; provisioning required");
+    Serial.println("[WiFi] No router credentials on this device; provisioning required");
   } else {
-    Serial.println("[WiFi] Router connection failed; starting protected setup AP");
+    Serial.println("[WiFi] Saved router credentials failed; setup AP available for reconfiguration");
   }
   startWifiProvisioningAP();
 }
