@@ -1745,7 +1745,7 @@ void wifiTick() {
   } else if (!up && wasUp) {
     wasUp = false;
     logEvent(EV_WIFI_DOWN);
-    Serial.printf("[WiFi] Link lost: status=%d; waiting for independent reconnect\\n", (int)status);
+    Serial.printf("[WiFi] Link lost: status=%d; waiting for independent reconnect\n", (int)status);
   }
 
   if (!wifiCredentialsLoaded) {
@@ -1757,7 +1757,7 @@ void wifiTick() {
   // This keeps MASTER networking independent from BACKUP power or heartbeat state.
   if (!up && (lastTry == 0 || now - lastTry >= 15000UL)) {
     lastTry = now;
-    Serial.printf("[WiFi] Retry with device-local credentials; status=%d\\n", (int)status);
+    Serial.printf("[WiFi] Retry with device-local credentials; status=%d\n", (int)status);
     // After a failed setup attempt the radio is AP-only. Restore AP+STA
     // so the setup page stays reachable while the router connection retries.
     WiFi.mode(provisioningApActive ? WIFI_AP_STA : WIFI_STA);
@@ -3175,7 +3175,7 @@ void oledBeginWithAddressScan() {
     for (uint8_t address = 0x08; address <= 0x77; ++address) {
       Wire.beginTransmission(address);
       if (Wire.endTransmission() == 0) {
-        Serial.printf("[OLED] I2C device ACK at 0x%02X\\n", address);
+        Serial.printf("[OLED] I2C device ACK at 0x%02X\n", address);
         if (address == 0x3C) found3C = true;
         if (address == 0x3D) found3D = true;
       }
