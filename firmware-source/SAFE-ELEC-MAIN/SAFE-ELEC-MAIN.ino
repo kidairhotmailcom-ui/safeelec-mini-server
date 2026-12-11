@@ -1631,20 +1631,14 @@ void updateIndicators() {
 // ==============================================================
 void initDefaultTimers() {
   memset(&configData, 0, sizeof(configData));
-  configData.timer[0].enabled = true;
-  configData.timer[0].hourOn = 18;
-  configData.timer[0].minuteOn = 0;
-  configData.timer[0].hourOff = 23;
-  configData.timer[0].minuteOff = 0;
-  for (int d = 0; d < 7; d++) configData.timer[0].activeDays[d] = true;
-
-  for (int i = 1; i < 6; i++) {
+  // Manual control only: scheduled switching is disabled for Z1-Z6.
+  for (int i = 0; i < 6; i++) {
     configData.timer[i].enabled = false;
     configData.timer[i].hourOn = 0;
     configData.timer[i].minuteOn = 0;
     configData.timer[i].hourOff = 0;
     configData.timer[i].minuteOff = 0;
-    for (int d = 0; d < 7; d++) configData.timer[i].activeDays[d] = true;
+    for (int d = 0; d < 7; d++) configData.timer[i].activeDays[d] = false;
   }
   strlcpy(configData.deviceName, DEVICE_ID, sizeof(configData.deviceName));
   strlcpy(configData.customerType, "PERSONAL", sizeof(configData.customerType));
@@ -1689,35 +1683,16 @@ static bool timerWantsOn(const TimerSchedule& t, int day, int nowTotal) {
 
 // ทำงานแบบ "เมื่อสถานะตามตารางเปลี่ยน" เท่านั้น เพื่อไม่เขียนทับคำสั่งมือ/คลาวด์ทุกลูป
 void checkTimerSchedule() {
-  static int8_t lastWanted[6] = {-1, -1, -1, -1, -1, -1};
-  static unsigned long lastRun = 0;
-  if (millis() - lastRun < 1000) return;
-  lastRun = millis();
-
+  // Keep the existing MASTER/BACKUP failover shutdown safeguard.
   if (!systemState.iAmInControl) {
-    for (int i = 0; i < 6; i++) if (relayZone[i]) setRelayZoneSrc(i, false, SRC_FAILOVER);
+    for (int i = 0; i < 6; i++) {
+      if (relayZone[i]) setRelayZoneSrc(i, false, SRC_FAILOVER);
+    }
     return;
   }
-  struct tm ti;
-  if (!getLocalTM(&ti)) return;      // ยังไม่มีเวลา — ไม่ทำอะไร (รีเลย์เริ่มต้นปิดอยู่)
 
-  if (timerReapply) {
-    timerReapply = false;
-    for (int i = 0; i < 6; i++) lastWanted[i] = -1;
-  }
-  DeviceConfig cfg;
-  portENTER_CRITICAL(&cfgMux);
-  memcpy(&cfg, &configData, sizeof(DeviceConfig));
-  portEXIT_CRITICAL(&cfgMux);
-
-  int nowTotal = ti.tm_hour * 60 + ti.tm_min;
-  for (int i = 0; i < 6; i++) {
-    bool wanted = timerWantsOn(cfg.timer[i], ti.tm_wday, nowTotal);
-    if (lastWanted[i] == (int8_t)wanted) continue;
-    lastWanted[i] = (int8_t)wanted;
-    Serial.printf("[TIMER] Z%d — %s\n", i + 1, wanted ? "เปิด" : "ปิด");
-    setRelayZoneSrc(i, wanted, SRC_TIMER);
-  }
+  // Time-based relay control is disabled for Z1-Z6.
+  // Relays change only from manual commands or existing safety/failover logic.
 }
 
 // ==============================================================
