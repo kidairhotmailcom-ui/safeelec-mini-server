@@ -9,19 +9,22 @@ Canonical source snapshots for the SAFE-ELEC V4.2-R2 MASTER/BACKUP pair. R2 hard
 
 ## Router Wi-Fi credentials
 
-The ESP32 does not fetch a Wi-Fi password from the router. It must be provisioned with the router SSID/password. For a local Arduino IDE build, copy each sketch folder's `secrets.example.h` to `secrets.h` in that same folder, then enter the intended router SSID/password in the two `SAFE_ELEC_WIFI_*` macros. Keep the real `secrets.h` files local; `.gitignore` excludes them and they must never be committed.
+Router SSID/password are **device-local provisioning data**, not firmware build secrets. The current MASTER and BACKUP sketches do not read `SAFE_ELEC_WIFI_SSID` or `SAFE_ELEC_WIFI_PASS` compile-time macros.
 
-At boot, each board independently:
-1. Reads its saved router SSID/password from its own NVS namespace `safewifi` and tries those credentials first.
-2. If NVS is empty, it bootstraps from protected `SAFE_ELEC_WIFI_SSID` / `SAFE_ELEC_WIFI_PASS` build values. If saved NVS credentials fail and the protected values differ, it tries the protected values as a fallback.
-3. Saves successfully selected credentials to that board's NVS, connects in Wi-Fi station mode, and obtains its address from the router by DHCP.
-4. If the router is unavailable, it keeps the protected `SAFE-ELEC-SETUP-...` access point available and retries the selected router credentials independently. `192.168.4.1` is the device setup AP address, not the router address.
+Each board independently:
+1. Reads its own saved router SSID/password from NVS namespace `safewifi` (keys `ssid` and `pass`).
+2. If credentials are missing or the router connection fails, starts its device-scoped Setup AP: `SAFE-ELEC-SETUP-<DEVICE_ID>`.
+3. The owner connects to that AP, opens `http://192.168.4.1/wifi`, and provisions the router SSID/password for that physical board.
+4. The firmware saves the credentials to that board's NVS and verifies the saved values before attempting the router connection.
+5. Each board reconnects independently and reports its actual DHCP address only after a successful router connection.
 
-Working per-device NVS credentials take priority, so a customer's device is not silently switched to another router. MASTER and BACKUP each keep their own NVS and run their own reconnect loop.
+MASTER and BACKUP have separate NVS storage. Provisioning one board does not provision the other. Do not put customer router credentials in `secrets.h`, GitHub, Buildkite variables, firmware binaries, or cloud configuration sync.
 
-Buildkite PR validation uses disposable dummy Wi-Fi values only. Trusted production builds require protected router SSID/password environment variables; never add real values to source files, examples, PR descriptions, or build logs.
+The Setup AP password is a separate device credential. Trusted Buildkite builds obtain it from JARVIS Vault and inject it into a temporary `secrets.h`; the build removes that file and intermediate compiled objects during cleanup. Do not print or expose the Setup AP password in firmware logs or OLED output. The owner can retrieve the selected board's Setup AP SSID/password from the owner-only Setup Wi-Fi credential panel in JARVIS Command Center after connecting the Owner Token; the lookup is audited and returned with no-store headers.
 
 ## Build configuration
+
+PR validation compiles both MASTER and BACKUP with disposable validation credentials and does not access JARVIS Vault or stage firmware. Trusted `main` builds compile, checksum, and stage **MASTER only** in JARVIS Private Storage; BACKUP is a separate later operation and is not a prerequisite for MASTER staging. Staging does not flash a physical device or approve OTA.
 
 Use the same ESP32-S3 USB CDC FQBN as the authoritative Buildkite script (`scripts/ci-compile-firmware.sh`):
 

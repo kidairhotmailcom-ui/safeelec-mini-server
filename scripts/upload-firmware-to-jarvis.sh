@@ -36,8 +36,8 @@ fi
 
 UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"
 case "$UPLOAD_MODE" in
-  production|master-only-test) ;;
-  *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test." >&2; exit 1 ;;
+  production|master-only-test|master-first-production) ;;
+  *) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production, master-only-test, or master-first-production." >&2; exit 1 ;;
 esac
 if [[ "$UPLOAD_MODE" == "master-only-test" && ( "${BUILDKITE_BRANCH:-}" != "main" || -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ) ]]; then
   echo "ERROR: MASTER-only test uploads are allowed only from a trusted main build." >&2
@@ -45,8 +45,10 @@ if [[ "$UPLOAD_MODE" == "master-only-test" && ( "${BUILDKITE_BRANCH:-}" != "main
 fi
 if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
   echo "JARVIS target policy: explicit MASTER-only TEST upload; BACKUP is not staged or authorized."
+elif [[ "$UPLOAD_MODE" == "master-first-production" ]]; then
+  echo "JARVIS target policy: MASTER-first PRODUCTION staging; BACKUP is separate and does not gate MASTER."
 else
-  echo "JARVIS target policy: stage BACKUP first, then MASTER; device approval is performed in JARVIS Command Center."
+  echo "JARVIS target policy: stage BACKUP then MASTER; device approval is performed in JARVIS Command Center."
 fi
 
 upload_one() {
@@ -146,6 +148,9 @@ PY
 if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
   upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin" true
   echo "PASS: MASTER-only test firmware staged in JARVIS Private Storage; no device was flashed."
+elif [[ "$UPLOAD_MODE" == "master-first-production" ]]; then
+  upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
+  echo "PASS: MASTER production firmware staged independently in JARVIS Private Storage; BACKUP was not required and no device was flashed."
 else
   upload_one BACKUP SAFE-001-BAK SAFE-ELEC-BACKUP "$BUILD_DIR/SAFE-ELEC-BACKUP.ino.bin"
   upload_one MAIN SAFE-001 SAFE-ELEC-MAIN "$BUILD_DIR/SAFE-ELEC-MAIN.ino.bin"
