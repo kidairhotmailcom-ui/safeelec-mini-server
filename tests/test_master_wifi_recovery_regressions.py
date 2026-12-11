@@ -37,8 +37,8 @@ class MasterWifiRecoveryRegressionTests(unittest.TestCase):
         status = self.source.split("void handleWifiSetupStatus()", 1)[1].split(
             "void wifiProvisioningTick()", 1
         )[0]
-        self.assertEqual(status.count('\\\"disconnect_reason\\\"'), 3)
-        self.assertEqual(status.count('\\\"disconnect_count\\\"'), 3)
+        self.assertEqual(status.count("disconnect_reason"), 3)
+        self.assertEqual(status.count("disconnect_count"), 3)
 
     def test_background_retry_keeps_setup_ap_until_result_window(self):
         tick = self.source.split("void wifiTick()", 1)[1].split(
