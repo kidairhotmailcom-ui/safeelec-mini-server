@@ -460,7 +460,7 @@ void handleWifiSetupPage() {
   h += "if(location.search.includes('connecting=1')){box.textContent='บันทึกแล้ว กำลังเชื่อมต่อเราเตอร์ (รอได้สูงสุด 45 วินาที)...';";
   h += "let n=0;const poll=async()=>{try{const r=await fetch('/wifi/status',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);const s=await r.json();";
   h += "if(s.state==='connected'){box.textContent='เชื่อมต่อสำเร็จแล้ว IP ของอุปกรณ์: '+s.ip+' ';const a=document.createElement('a');a.href='http://'+s.ip+'/';a.textContent='เปิดหน้าอุปกรณ์ผ่านเราเตอร์';box.appendChild(a);return;}";
-  h += "if(s.state==='failed'){box.textContent='เชื่อมต่อไม่สำเร็จภายใน 45 วินาที; จุดกระจายสัญญาณตั้งค่ายังคงเปิดอยู่ กรุณาตรวจสอบเราเตอร์แล้วลองใหม่';return;}";
+  h += "if(s.state==='failed'){box.textContent='เชื่อมต่อไม่สำเร็จ; Wi-Fi status code: '+s.status+' (0=idle, 1=no SSID, 4=connect failed, 5=connection lost, 6=disconnected); จุดตั้งค่ายังคงเปิดอยู่';return;}";
   h += "box.textContent='กำลังเชื่อมต่อ... '+(++n*2)+' วินาที';}catch(e){box.textContent='กำลังรอสถานะจากอุปกรณ์...';}setTimeout(poll,2000);};poll();}</script>";
   h += "</body></html>";
   server.send(200, "text/html; charset=utf-8", h);
