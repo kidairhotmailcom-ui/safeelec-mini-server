@@ -511,11 +511,11 @@ void handleWifiSetupSave() {
 void handleWifiSetupStatus() {
   if (!authorizeWifiSetup()) return;
   if (wifiSetupConnected) {
-    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\",\"status\":" + String((int)WiFi.status()) + ",\\\"disconnect_reason\\\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
+    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\",\"status\":" + String((int)WiFi.status()) + ",\"disconnect_reason\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
   } else if (wifiSetupTimedOut) {
-    server.send(200, "application/json", String("{\"state\":\"failed\",\"status\":") + String(wifiSetupLastStatus) + ",\\\"disconnect_reason\\\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
+    server.send(200, "application/json", String("{\"state\":\"failed\",\"status\":") + String(wifiSetupLastStatus) + ",\"disconnect_reason\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
   } else {
-    server.send(200, "application/json", String("{\"state\":\"connecting\",\"status\":") + String((int)WiFi.status()) + ",\\\"disconnect_reason\\\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
+    server.send(200, "application/json", String("{\"state\":\"connecting\",\"status\":") + String((int)WiFi.status()) + ",\"disconnect_reason\":" + String((uint32_t)wifiLastDisconnectReason) + ",\\\"disconnect_count\\\":" + String((uint32_t)wifiDisconnectEventCount) + "}");
   }
 }
 void wifiProvisioningTick() {
