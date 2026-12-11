@@ -71,7 +71,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn('key: "firmware-compile-master-only"', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-first-production" bash scripts/ci-compile-firmware.sh', PIPELINE)
         self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-first-production" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
-        self.assertIn('cd "$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
+        self.assertIn('cd "$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
         self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
@@ -147,7 +147,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
 
     def test_main_buildkite_artifact_list_contains_only_master_and_checksums(self):
-        self.assertIn('cd "$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
+        self.assertIn('cd "$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
         self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
