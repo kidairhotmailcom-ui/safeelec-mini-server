@@ -55,14 +55,14 @@ elif [[ "${BUILDKITE_BRANCH:-}" == "main" ]]; then
   CREDENTIAL_MODE="jarvis"
   UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"
   case "$UPLOAD_MODE" in
-    production|master-only-test) ;;
+    production|master-only-test|master-first-production) ;;
     *) echo "SAFE_ELEC_UPLOAD_MODE must be explicitly set on trusted main builds." >&2; exit 1 ;;
   esac
   CREDENTIAL_REQUEST='{}'
   CREDENTIAL_VALIDATION_MODE="production"
-  if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then
+  if [[ "$UPLOAD_MODE" == "master-only-test" || "$UPLOAD_MODE" == "master-first-production" ]]; then
     CREDENTIAL_REQUEST='{"device_ids":["SAFE-001"]}'
-    CREDENTIAL_VALIDATION_MODE="master-only-test"
+    CREDENTIAL_VALIDATION_MODE="$UPLOAD_MODE"
   fi
   if ! command -v buildkite-agent >/dev/null 2>&1; then
     echo "Buildkite agent is required to obtain a JARVIS OIDC identity." >&2
@@ -193,12 +193,12 @@ build_sketch() {
 }
 
 build_sketch MASTER SAFE-ELEC-MAIN true
-if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then
+if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" == "production" ]]; then
   build_sketch BACKUP SAFE-ELEC-BACKUP false
 fi
 
 test -s "$ARTIFACT_DIR/SAFE-ELEC-MAIN.ino.bin"
-if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then
+if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" == "production" ]]; then
   test -s "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"
   echo "PASS: MASTER and BACKUP firmware sketches compiled independently using ${CREDENTIAL_MODE} credentials."
 else
