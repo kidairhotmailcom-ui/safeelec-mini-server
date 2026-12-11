@@ -39,6 +39,12 @@
 #ifndef SAFE_ELEC_SETUP_AP_PASSWORD
 #define SAFE_ELEC_SETUP_AP_PASSWORD ""
 #endif
+#ifndef SAFE_ELEC_WIFI_SSID
+#define SAFE_ELEC_WIFI_SSID ""
+#endif
+#ifndef SAFE_ELEC_WIFI_PASS
+#define SAFE_ELEC_WIFI_PASS ""
+#endif
 
 // Keep diagnostic Serial on the ESP32-S3 Hardware CDC/JTAG USB interface.
 // Inter-board UART uses the board-provided TX/RX symbols below; do not hard-code GPIO numbers.
@@ -363,6 +369,32 @@ Preferences wifiPreferences;
 String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
+bool saveWifiCredentialsToNvs(const String& ssid, const String& pass) {
+  if (!wifiPreferences.begin("safewifi", false)) return false;
+  const size_t ssidBytes = wifiPreferences.putString("ssid", ssid);
+  const size_t passBytes = wifiPreferences.putString("pass", pass);
+  wifiPreferences.end();
+  return ssidBytes > 0 && (pass.length() == 0 || passBytes > 0);
+}
+
+bool tryRouterWiFi(const String& ssid, const String& pass, const char* source) {
+  if (ssid.length() == 0 || ssid.length() > 32 ||
+      (pass.length() > 0 && (pass.length() < 8 || pass.length() > 63))) return false;
+  WiFi.disconnect(false, false);
+  WiFi.mode(WIFI_STA);
+  Serial.printf("[WiFi] Trying router using %s credentials\n", source);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  for (int i = 0; i < 40; i++) {
+    if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) break;
+    delay(500);
+  }
+  if (WiFi.status() != WL_CONNECTED || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return false;
+  Serial.printf("[WiFi] Router connected; DHCP IP: %s; gateway: %s\n",
+                WiFi.localIP().toString().c_str(), WiFi.gatewayIP().toString().c_str());
+  syncTimeFromNTP();
+  return true;
+}
+
 void startWifiProvisioningAP(){
   if (provisioningApActive) return;
   WiFi.mode(WIFI_AP_STA);
@@ -455,7 +487,58 @@ void wifiProvisioningTick(){
     Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
   }
 }
-void connectProvisionedWiFi(){WiFi.persistent(false);WiFi.setAutoReconnect(true);loadWifiCredentials();if(!wifiCredentialsLoaded){Serial.println("[WiFi] No local site credentials; provisioning required");startWifiProvisioningAP();return;}WiFi.mode(WIFI_STA);Serial.println("[WiFi] Connecting with device-local credentials");WiFi.begin(wifiSsidRuntime.c_str(),wifiPassRuntime.c_str());for(int i=0;i<40;i++){if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0))break;delay(500);}if(WiFi.status()==WL_CONNECTED&&WiFi.localIP()!=IPAddress(0,0,0,0)){Serial.printf("[WiFi] Connected; DHCP IP: %s\n",WiFi.localIP().toString().c_str());syncTimeFromNTP();}else{Serial.println("[WiFi] Site network unavailable; starting protected setup AP");startWifiProvisioningAP();}}
+void connectProvisionedWiFi(){
+  WiFi.persistent(false);
+  WiFi.setAutoReconnect(true);
+  loadWifiCredentials();
+
+  const String buildSsid = String(SAFE_ELEC_WIFI_SSID);
+  const String buildPass = String(SAFE_ELEC_WIFI_PASS);
+  const bool hasBuildCredentials =
+      buildSsid.length() > 0 && buildSsid.length() <= 32 &&
+      (buildPass.length() == 0 || (buildPass.length() >= 8 && buildPass.length() <= 63));
+
+  // Try the board's saved router credentials first. If they no longer work,
+  // try this firmware's protected site credentials before falling back to AP.
+  if (wifiCredentialsLoaded) {
+    if (tryRouterWiFi(wifiSsidRuntime, wifiPassRuntime, "saved device")) return;
+    if (hasBuildCredentials &&
+        (buildSsid != wifiSsidRuntime || buildPass != wifiPassRuntime)) {
+      // Make the protected values the retry target as well; wifiTick() must
+      // not keep retrying stale NVS credentials after this fallback fails.
+      wifiSsidRuntime = buildSsid;
+      wifiPassRuntime = buildPass;
+      Serial.println("[WiFi] Saved credentials failed; trying protected router credentials");
+      if (tryRouterWiFi(buildSsid, buildPass, "protected build")) {
+        if (saveWifiCredentialsToNvs(buildSsid, buildPass)) {
+          Serial.println("[WiFi] Updated router credentials saved to device NVS");
+        } else {
+          Serial.println("[WiFi] WARNING: connected, but could not update router credentials in NVS");
+        }
+        return;
+      }
+      Serial.println("[WiFi] Protected router attempt failed; background retry will keep using protected values");
+    }
+  } else if (hasBuildCredentials) {
+    // First boot / erased NVS: use the protected router values and persist them.
+    wifiSsidRuntime = buildSsid;
+    wifiPassRuntime = buildPass;
+    wifiCredentialsLoaded = true;
+    if (saveWifiCredentialsToNvs(buildSsid, buildPass)) {
+      Serial.println("[WiFi] Protected router credentials saved to device NVS");
+    } else {
+      Serial.println("[WiFi] WARNING: NVS save failed; will retry using protected build credentials");
+    }
+    if (tryRouterWiFi(buildSsid, buildPass, "protected build")) return;
+  }
+
+  if (!wifiCredentialsLoaded) {
+    Serial.println("[WiFi] No router credentials available; provisioning required");
+  } else {
+    Serial.println("[WiFi] Router connection failed; starting protected setup AP");
+  }
+  startWifiProvisioningAP();
+}
 
 
 // SAFE-ELEC local discovery: MASTER receives BACKUP IP/version beacons.

@@ -51,8 +51,14 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertNotIn("SAFE_ELEC_BACKUP_DEVICE_TOKEN", COMPILE + PIPELINE)
         self.assertNotIn("SAFE_ELEC_MASTER_WEB_USER", COMPILE + PIPELINE)
         self.assertNotIn("SAFE_ELEC_BACKUP_WEB_USER", COMPILE + PIPELINE)
-        self.assertNotIn("SAFE_ELEC_WIFI_SSID", COMPILE + PIPELINE)
-        self.assertNotIn("SAFE_ELEC_WIFI_PASS", COMPILE + PIPELINE)
+        self.assertIn("SAFE_ELEC_WIFI_SSID", COMPILE)
+        self.assertIn("SAFE_ELEC_WIFI_PASS", COMPILE)
+        self.assertIn('wifi_ssid_bytes = len(wifi_ssid.encode("utf-8"))', COMPILE)
+        self.assertIn('wifi_pass_bytes = len(wifi_pass.encode("utf-8"))', COMPILE)
+        self.assertIn("not wifi_ssid or not wifi_pass", COMPILE)
+        self.assertIn("Protected customer router Wi-Fi credentials are missing or invalid", COMPILE)
+        self.assertNotIn("SAFE_ELEC_WIFI_SSID", PIPELINE)
+        self.assertNotIn("SAFE_ELEC_WIFI_PASS", PIPELINE)
         self.assertNotIn("OWNER_ACCESS_TOKEN", COMPILE + UPLOAD + PIPELINE)
 
     def test_buildkite_validates_then_compiles_and_oidc_stages_on_trusted_main(self):

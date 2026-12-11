@@ -99,6 +99,30 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             self.assertNotIn("setupApPass", page)
             self.assertNotIn('name="pass" value=', page)
 
+    def test_master_and_backup_bootstrap_missing_nvs_from_protected_build_wifi_credentials(self):
+        for relative in (
+            "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
+            "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("#define SAFE_ELEC_WIFI_SSID", source)
+            self.assertIn("#define SAFE_ELEC_WIFI_PASS", source)
+            connect = source[source.index("void connectProvisionedWiFi()"):source.index("// SAFE-ELEC local discovery")]
+            router_attempt = source[source.index("bool tryRouterWiFi("):source.index("void startWifiProvisioningAP()")]
+            recovery = source[source.index("void wifiTick()"):source.index("// ==============================================================" , source.index("void wifiTick()"))]
+            self.assertIn("String(SAFE_ELEC_WIFI_SSID)", connect)
+            self.assertIn("String(SAFE_ELEC_WIFI_PASS)", connect)
+            self.assertIn('wifiPreferences.putString("ssid", ssid)', source)
+            self.assertIn('wifiPreferences.putString("pass", pass)', source)
+            self.assertIn('tryRouterWiFi(wifiSsidRuntime, wifiPassRuntime, "saved device")', connect)
+            self.assertIn('tryRouterWiFi(buildSsid, buildPass, "protected build")', connect)
+            self.assertIn("WiFi.begin(ssid.c_str(), pass.c_str());", router_attempt)
+            self.assertIn("WiFi.localIP().toString()", router_attempt)
+            self.assertIn("WiFi.gatewayIP().toString()", router_attempt)
+            self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", recovery)
+            self.assertIn("now - lastTry >= 15000UL", recovery)
+            self.assertLess(connect.index('"saved device"'), connect.index('"protected build"'))
+
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
             "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino",
