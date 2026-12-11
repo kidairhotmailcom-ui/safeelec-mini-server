@@ -497,11 +497,11 @@ void handleWifiSetupSave() {
 void handleWifiSetupStatus() {
   if (!authorizeWifiSetup()) return;
   if (wifiSetupConnected) {
-    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\"}");
+    server.send(200, "application/json", String("{\"state\":\"connected\",\"ip\":\"") + wifiSetupConnectedIp + "\",\"status\":" + String((int)WiFi.status()) + "}");
   } else if (wifiSetupTimedOut) {
-    server.send(200, "application/json", "{\"state\":\"failed\"}");
+    server.send(200, "application/json", String("{\"state\":\"failed\",\"status\":") + String(wifiSetupLastStatus) + "}");
   } else {
-    server.send(200, "application/json", "{\"state\":\"connecting\"}");
+    server.send(200, "application/json", String("{\"state\":\"connecting\",\"status\":") + String((int)WiFi.status()) + "}");
   }
 }
 void wifiProvisioningTick() {
@@ -513,7 +513,7 @@ void wifiProvisioningTick() {
   }
   if (wifiSetupConnectPending && millis() - wifiSetupConnectStartedAt >= 45000UL) {
     wifiSetupLastStatus = (int)WiFi.status();
-    Serial.printf("[WiFi-SETUP] Connection timeout; final wl_status_t=%d; DHCP=%s\\n", wifiSetupLastStatus, WiFi.localIP() == IPAddress(0, 0, 0, 0) ? "NO" : "YES");
+    Serial.printf("[WiFi-SETUP] Connection timeout; final wl_status_t=%d; DHCP=%s\n", wifiSetupLastStatus, WiFi.localIP() == IPAddress(0, 0, 0, 0) ? "NO" : "YES");
     WiFi.disconnect(false, false); WiFi.mode(WIFI_AP);
     wifiSetupConnectPending = false; wifiSetupTimedOut = true;
     Serial.println("[WiFi-SETUP] Router connection timed out; protected setup AP remains available for retry");
