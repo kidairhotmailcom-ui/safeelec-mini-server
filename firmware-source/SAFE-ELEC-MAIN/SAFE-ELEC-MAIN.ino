@@ -436,6 +436,12 @@ unsigned long wifiSetupConnectStartedAt = 0;
 unsigned long wifiSetupConnectedAt = 0;
 String wifiSetupConnectedIp;
 
+void handleDeviceRoot() {
+  // The setup AP root URL (192.168.4.1/) must open the provisioning page.
+  if (provisioningApActive) { handleWifiSetupPage(); return; }
+  handleRoot();
+}
+
 void handleWifiSetupPage() {
   if (!authorizeWifiSetup()) return;
   const bool hasDhcpAddress = WiFi.status() == WL_CONNECTED &&
@@ -3208,7 +3214,7 @@ void setup() {
   server.on("/wifi", HTTP_GET, handleWifiSetupPage);
   server.on("/wifi", HTTP_POST, handleWifiSetupSave);
   server.on("/wifi/status", HTTP_GET, handleWifiSetupStatus);
-  server.on("/", handleRoot);
+  server.on("/", handleDeviceRoot);
   server.on("/relay", HTTP_POST, handleRelaySet);
   server.on("/cut", handleCutRelay);
   server.on("/settimer", HTTP_POST, handleSetTimer);
