@@ -2215,6 +2215,45 @@ void watchdogBegin() {
   esp_task_wdt_add(NULL);
 }
 
+// OLED I2C address detection: keep the existing SDA=41 / SCL=42 pins.
+// Wire is used only for a short address scan, then released before U8g2 SW-I2C starts.
+void oledBeginWithAddressScan() {
+  bool found3C = false;
+  bool found3D = false;
+  if (Wire.begin(SDA_PIN, SCL_PIN, 100000)) {
+    for (uint8_t address = 0x08; address <= 0x77; ++address) {
+      Wire.beginTransmission(address);
+      if (Wire.endTransmission() == 0) {
+        Serial.printf("[OLED] I2C device ACK at 0x%02X\\n", address);
+        if (address == 0x3C) found3C = true;
+        if (address == 0x3D) found3D = true;
+      }
+    }
+    Wire.end();
+  } else {
+    Serial.println("[OLED] I2C scan could not start on existing GPIO41/42");
+  }
+
+  // U8g2 expects the 7-bit address shifted left by one; set it before begin().
+  if (found3C) {
+    u8g2.setI2CAddress(0x3C << 1);
+    Serial.println("[OLED] SSD1306 address selected: 0x3C");
+  } else if (found3D) {
+    u8g2.setI2CAddress(0x3D << 1);
+    Serial.println("[OLED] SSD1306 address selected: 0x3D");
+  } else {
+    u8g2.setI2CAddress(0x3C << 1);
+    Serial.println("[OLED] No ACK at 0x3C/0x3D; trying default 0x3C. Check controller/power/wiring if still blank.");
+  }
+
+  u8g2.begin();
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_ncenB08_tr);
+  u8g2.drawStr(4, 16, "SAFE-ELEC Ready!");
+  u8g2.drawStr(4, 34, "OLED I2C check");
+  u8g2.sendBuffer();
+}
+
 void setup() {
   // 1) รีเลย์ทุกตัวต้องเริ่มที่ "ปิด" ก่อนทำอย่างอื่น
   for (int i = 0; i < 6; i++) {
@@ -2250,12 +2289,7 @@ void setup() {
     Serial.println("[SAFETY] ⛔ กู้ค่าล็อกความปลอดภัยจากก่อนรีสตาร์ต — รีเลย์ยังคงปิด รอรีเซ็ตด้วยมือ");
   }
 
-  u8g2.begin();
-  u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_ncenB08_tr);
-  u8g2.drawStr(4, 16, "SAFE-ELEC Ready!");
-  u8g2.drawStr(4, 34, "Booting...");
-  u8g2.sendBuffer();
+  oledBeginWithAddressScan();
 
   connectProvisionedWiFi();
 
