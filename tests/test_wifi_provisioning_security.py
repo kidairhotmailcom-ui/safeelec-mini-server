@@ -122,7 +122,11 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
         self.assertNotIn('os.environ.get("SAFE_ELEC_WIFI_PASS"', script)
         self.assertNotIn('"SAFE_ELEC_WIFI_SSID":', script)
         self.assertNotIn('"SAFE_ELEC_WIFI_PASS":', script)
-        self.assertIn("Never read them from Buildkite or embed them in production firmware.", script)
+        normalized_script = " ".join(script.split())
+        self.assertIn("Customer router credentials are provisioned on each physical device", normalized_script)
+        self.assertIn("stored only in that device's NVS", normalized_script)
+        self.assertNotIn("SAFE_ELEC_WIFI_SSID", script)
+        self.assertNotIn("SAFE_ELEC_WIFI_PASS", script)
 
     def test_setup_password_is_not_logged_or_shown_on_oled(self):
         for relative in (
