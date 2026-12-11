@@ -429,13 +429,6 @@ void startWifiProvisioningAP(){
   }
 }
 bool authorizeWifiSetup(){if(provisioningApActive){if(server.authenticate("setup",setupApPass.c_str()))return true;server.requestAuthentication();return false;}return requireAuth();}
-bool wifiSetupConnectPending = false;
-bool wifiSetupConnected = false;
-bool wifiSetupTimedOut = false;
-unsigned long wifiSetupConnectStartedAt = 0;
-unsigned long wifiSetupConnectedAt = 0;
-String wifiSetupConnectedIp;
-
 void handleDeviceRoot() {
   // The setup AP root URL (192.168.4.1/) must open the provisioning page.
   if (provisioningApActive) { handleWifiSetupPage(); return; }
@@ -472,6 +465,13 @@ void handleWifiSetupPage() {
   h += "</body></html>";
   server.send(200, "text/html; charset=utf-8", h);
 }
+bool wifiSetupConnectPending = false;
+bool wifiSetupConnected = false;
+bool wifiSetupTimedOut = false;
+unsigned long wifiSetupConnectStartedAt = 0;
+unsigned long wifiSetupConnectedAt = 0;
+String wifiSetupConnectedIp;
+
 void handleWifiSetupSave() {
   if (!authorizeWifiSetup()) return;
   if (!server.hasArg("ssid") || !server.hasArg("pass")) { server.send(400, "text/plain", "Missing SSID/password"); return; }
