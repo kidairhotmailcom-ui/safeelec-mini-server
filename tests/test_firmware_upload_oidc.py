@@ -69,14 +69,15 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('if: build.branch != "main"', PIPELINE)
         self.assertIn('key: "firmware-compile"', PIPELINE)
         self.assertNotIn('key: "firmware-compile-master-only"', PIPELINE)
-        self.assertIn('SAFE_ELEC_UPLOAD_MODE="production" bash scripts/ci-compile-firmware.sh', PIPELINE)
-        self.assertIn('SAFE_ELEC_UPLOAD_MODE="production" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
-        self.assertIn('cd "$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
-        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-first-production" bash scripts/ci-compile-firmware.sh', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE="master-first-production" bash scripts/upload-firmware-to-jarvis.sh', PIPELINE)
+        self.assertIn('cd "$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
+        self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
-        trusted_main = PIPELINE.split('label: ":arduino: Compile and stage SAFE-ELEC BACKUP then MASTER through JARVIS"', 1)[1]
-        self.assertLess(trusted_main.index('SAFE-ELEC-BACKUP.ino.bin'), trusted_main.index('SAFE-ELEC-MAIN.ino.bin'))
+        trusted_main = PIPELINE.split('label: ":arduino: Compile and stage SAFE-ELEC MASTER first through JARVIS"', 1)[1]
+        self.assertIn('test ! -e "SAFE-ELEC-BACKUP.ino.bin"', trusted_main)
+        self.assertNotIn('upload_one BACKUP', UPLOAD)
         self.assertIn("mktemp -d", PIPELINE)
         self.assertIn('SAFE_ELEC_FIRMWARE_BUILD_DIR="$$(mktemp -d', PIPELINE)
         self.assertIn("trap", PIPELINE)
@@ -100,7 +101,7 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn("SAFE_ELEC_UPLOAD_MODE", UPLOAD)
         self.assertIn("master-only-test", UPLOAD)
         self.assertIn('UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"', UPLOAD)
-        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "production"', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-first-production"', PIPELINE)
         self.assertIn("upload_one BACKUP", UPLOAD)
         self.assertIn("upload_one MAIN", UPLOAD)
         self.assertIn("X-Firmware-Test-Mode: master-only", UPLOAD)
@@ -112,14 +113,18 @@ class FirmwareUploadOidcTests(unittest.TestCase):
         self.assertIn('UPLOAD_MODE="${SAFE_ELEC_UPLOAD_MODE:-}"', UPLOAD)
         self.assertIn('*) echo "ERROR: SAFE_ELEC_UPLOAD_MODE must be production or master-only-test.', UPLOAD)
 
-    def test_production_stages_backup_before_master_and_master_test_excludes_backup(self):
+    def test_master_first_production_stages_master_without_backup_and_legacy_production_keeps_backup_first(self):
         mode_start = UPLOAD.rfind('if [[ "$UPLOAD_MODE" == "master-only-test" ]]; then')
-        production_start = UPLOAD.index('\nelse\n  upload_one BACKUP', mode_start)
-        master_test = UPLOAD[mode_start:production_start]
-        production = UPLOAD[production_start:]
-        self.assertLess(production.index("upload_one BACKUP"), production.index("upload_one MAIN"))
+        master_first_start = UPLOAD.index('elif [[ "$UPLOAD_MODE" == "master-first-production" ]]; then', mode_start)
+        legacy_production_start = UPLOAD.index('\nelse\n  upload_one BACKUP', master_first_start)
+        master_test = UPLOAD[mode_start:master_first_start]
+        master_first = UPLOAD[master_first_start:legacy_production_start]
+        legacy_production = UPLOAD[legacy_production_start:]
         self.assertIn("upload_one MAIN", master_test)
         self.assertNotIn("upload_one BACKUP", master_test)
+        self.assertIn("upload_one MAIN", master_first)
+        self.assertNotIn("upload_one BACKUP", master_first)
+        self.assertLess(legacy_production.index("upload_one BACKUP"), legacy_production.index("upload_one MAIN"))
         self.assertIn("/firmware/ci-upload", UPLOAD)
         self.assertIn("no_device_flash", UPLOAD)
 
@@ -132,21 +137,22 @@ class FirmwareUploadOidcTests(unittest.TestCase):
 
     def test_master_only_build_requests_only_master_vault_credentials_and_skips_backup_compile(self):
         self.assertIn('CREDENTIAL_REQUEST=\'{"device_ids":["SAFE-001"]}\'', COMPILE)
-        self.assertIn('CREDENTIAL_VALIDATION_MODE="master-only-test"', COMPILE)
+        self.assertIn('CREDENTIAL_VALIDATION_MODE="$UPLOAD_MODE"', COMPILE)
         self.assertIn('build_sketch MASTER SAFE-ELEC-MAIN true', COMPILE)
-        self.assertIn('if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" != "master-only-test" ]]; then', COMPILE)
+        self.assertIn('if [[ "$CREDENTIAL_MODE" == "pr" || "${SAFE_ELEC_UPLOAD_MODE:-production}" == "production" ]]; then', COMPILE)
         self.assertIn('test ! -e "$ARTIFACT_DIR/SAFE-ELEC-BACKUP.ino.bin"', COMPILE)
+        self.assertIn('"master-first-production"', COMPILE)
         validator = (ROOT / "scripts" / "validate-jarvis-firmware-credentials.py").read_text(encoding="utf-8")
-        self.assertIn('mode == "master-only-test"', validator)
+        self.assertIn('master_only = mode in ("master-only-test", "master-first-production")', validator)
         self.assertIn("MASTER-only credential response must not contain BACKUP secrets.", validator)
 
-    def test_production_buildkite_artifact_list_includes_both_firmware_roles_and_checksums(self):
-        self.assertIn('cd "$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
-        self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
+    def test_main_buildkite_artifact_list_contains_only_master_and_checksums(self):
+        self.assertIn('cd "$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"', PIPELINE)
+        self.assertNotIn('buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"', PIPELINE)
         self.assertIn('buildkite-agent artifact upload "SHA256SUMS"', PIPELINE)
         self.assertIn("BUILD_DIR", PIPELINE)
-        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "production"', PIPELINE)
+        self.assertIn('SAFE_ELEC_UPLOAD_MODE: "master-first-production"', PIPELINE)
 
 
 if __name__ == "__main__":
