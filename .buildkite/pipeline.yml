@@ -31,9 +31,9 @@ steps:
       echo "PASS: PR-only MASTER and BACKUP compile completed in isolated temporary storage; no Vault access, upload, or flash."
     timeout_in_minutes: 30
 
-  # Trusted main compiles both roles with JARVIS Vault/OIDC and stages BACKUP before MASTER.
-  # Staging stores private artifacts only; it does not authorize or perform device OTA/flash.
-  - label: ":arduino: Compile and stage SAFE-ELEC BACKUP then MASTER through JARVIS"
+  # Trusted main stages MASTER independently. BACKUP is a separate later operation.
+  # Staging stores a private artifact only; it does not authorize or perform device OTA/flash.
+  - label: ":arduino: Compile and stage SAFE-ELEC MASTER first through JARVIS"
     key: "firmware-compile"
     depends_on: "python-validation"
     if: build.pull_request.id == null && build.branch == "main"
@@ -47,19 +47,18 @@ steps:
       REPO_ROOT="$$PWD"
       bash -n scripts/ci-compile-firmware.sh
       bash -n scripts/upload-firmware-to-jarvis.sh
-      SAFE_ELEC_UPLOAD_MODE="production" bash scripts/ci-compile-firmware.sh
+      SAFE_ELEC_UPLOAD_MODE="master-first-production" bash scripts/ci-compile-firmware.sh
       # Work from the exported temporary build directory so artifact paths are relative;
       # this avoids Buildkite interpolating a shell-local BUILD_DIR before execution.
       cd "$$SAFE_ELEC_FIRMWARE_BUILD_DIR/shared"
-      test -s "SAFE-ELEC-BACKUP.ino.bin"
       test -s "SAFE-ELEC-MAIN.ino.bin"
-      sha256sum "SAFE-ELEC-BACKUP.ino.bin" "SAFE-ELEC-MAIN.ino.bin" > "SHA256SUMS"
-      buildkite-agent artifact upload "SAFE-ELEC-BACKUP.ino.bin"
+      test ! -e "SAFE-ELEC-BACKUP.ino.bin"
+      sha256sum "SAFE-ELEC-MAIN.ino.bin" > "SHA256SUMS"
       buildkite-agent artifact upload "SAFE-ELEC-MAIN.ino.bin"
       buildkite-agent artifact upload "SHA256SUMS"
       cd "$$REPO_ROOT"
-      SAFE_ELEC_UPLOAD_MODE="production" bash scripts/upload-firmware-to-jarvis.sh
-      echo "PASS: BACKUP then MASTER staged in JARVIS Private Storage with SHA-256 verification; no device was flashed."
+      SAFE_ELEC_UPLOAD_MODE="master-first-production" bash scripts/upload-firmware-to-jarvis.sh
+      echo "PASS: MASTER staged independently in JARVIS Private Storage with SHA-256 verification; BACKUP remains separate; no device was flashed."
     env:
-      SAFE_ELEC_UPLOAD_MODE: "production"
+      SAFE_ELEC_UPLOAD_MODE: "master-first-production"
     timeout_in_minutes: 35
