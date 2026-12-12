@@ -22,7 +22,7 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         self.assertIn('if (line.startsWith("WIFI:"))', sender)
         self.assertIn('Wi-Fi frame received; bytes=', sender)
         self.assertIn('payload hidden', sender)
-        self.assertIn('Serial.printf("[UART RX RAW] %s\\\\n", line.c_str());', sender)
+        self.assertIn('Serial.printf("[UART RX RAW] %s\\n", line.c_str());', sender)
         self.assertIn('Serial.print("[BACKUP FACTORY RX] HEX=");', sender)
         self.assertIn('line == "WIFI:NACK"', sender)
         self.assertIn('diagnosticLength = line.length() < 32 ? line.length() : 32', sender)
