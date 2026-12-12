@@ -1205,7 +1205,7 @@ void checkHeartbeat() {
           } else {
             Serial.println("[WiFi-LINK] Duplicate MASTER credentials verified; existing connection attempt preserved");
           }
-          InterboardUart.print("WIFI:ACK\\n");
+          InterboardUart.print("WIFI:ACK\n");
         } else {
           InterboardUart.print("WIFI:NACK\n");
           Serial.println("[WiFi-LINK] MASTER credentials rejected or NVS verification failed");
