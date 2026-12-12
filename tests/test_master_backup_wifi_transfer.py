@@ -34,8 +34,11 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         self.assertIn('interboardRxLine.startsWith("WIFI:")', receiver)
         self.assertIn("saveWifiCredentialsToNvs(incomingSsid, incomingPass)", receiver)
         self.assertIn("loadWifiCredentials()", receiver)
+        self.assertIn("if (credentialsUnchanged && routerAlreadyConnected && cloudOnline &&", receiver)
         self.assertIn(r'InterboardUart.print("WIFI:ACK\n");', receiver)
         self.assertIn(r'InterboardUart.print("WIFI:NACK\n");', receiver)
+        self.assertIn("interboardWifiCloudAckPending = true;", receiver)
+        self.assertIn("cloudOnline = false;", receiver)
         self.assertIn("interboardWifiConnectPending = true;", receiver)
 
         start = BACKUP.index("void wifiTick() {")
@@ -43,6 +46,10 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         wifi_tick = BACKUP[start:end]
         self.assertIn("if (interboardWifiConnectPending && wifiCredentialsLoaded)", wifi_tick)
         self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", wifi_tick)
+        self.assertIn("if (up && cloudOnline && interboardWifiCloudAckPending)", wifi_tick)
+        self.assertIn('cloudResult(code >= 200 && code < 300, "status");', BACKUP)
+        self.assertNotIn('cloudResult(code > 0 && code < 500, "status");', BACKUP)
+        self.assertIn(r'InterboardUart.print("WIFI:ACK\n");', wifi_tick)
 
     def test_existing_uart_and_relay_pin_definitions_are_unchanged(self):
         for source in (MAIN, BACKUP):
@@ -52,7 +59,7 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
             for pin in range(11, 17):
                 self.assertIn(f"#define PIN_RELAY_Z{pin - 10}        {pin}", source)
 
-        self.assertIn(r'InterboardUart.print("FACTORY:GET\n");', MAIN)
+        self.assertNotIn(r'InterboardUart.print("FACTORY:GET\n");', MAIN)
         self.assertIn(r'InterboardUart.printf("PING:%lu\n"', MAIN)
         self.assertIn('interboardRxLine == "FACTORY:GET"', BACKUP)
         self.assertIn(r'InterboardUart.printf("ACK:%lu\n"', BACKUP)

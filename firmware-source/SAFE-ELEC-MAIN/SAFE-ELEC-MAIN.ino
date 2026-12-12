@@ -1289,8 +1289,6 @@ void sendHeartbeat() {
 
   // รับข้อมูลจาก BACKUP ที่ขา RX โดยเก็บข้อมูลดิบไว้แสดงผล
   // และตรวจ ACK แยกต่างหาก ไม่ใช้ข้อมูล Factory ไปเปลี่ยนสถานะ Link
-  static bool factoryReceived = false;
-  static unsigned long lastFactoryRequestMs = 0;
   static bool wifiCredentialsAcked = false;
   static unsigned long lastWifiCredentialsSendMs = 0;
   static unsigned long lastWifiCredentialsLoadAttemptMs = 0;
@@ -1365,7 +1363,6 @@ void sendHeartbeat() {
               memcpy(&configData, &incoming, sizeof(DeviceConfig));
               portEXIT_CRITICAL(&cfgMux);
               saveDeviceConfig();
-              factoryReceived = true;
               timerReapply = true;
               Serial.printf("[BACKUP FACTORY RX] SAVED name=%s type=%s timers=6\n",
                             incoming.deviceName, incoming.customerType);
@@ -1418,11 +1415,6 @@ void sendHeartbeat() {
     }
   }
 
-  if (!factoryReceived && now - lastFactoryRequestMs >= 5000) {
-    lastFactoryRequestMs = now;
-    InterboardUart.print("FACTORY:GET\n");
-    Serial.println("[BACKUP FACTORY RX] requesting factory data");
-  }
   if (now - lastHBSend >= HB_INTERVAL) {
     lastHBSend = now;
     ++interboardTxSequence;
