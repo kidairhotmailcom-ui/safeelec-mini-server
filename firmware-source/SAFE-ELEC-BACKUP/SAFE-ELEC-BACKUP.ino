@@ -1192,12 +1192,20 @@ void checkHeartbeat() {
           incomingSsid.length() > 0 && incomingSsid.length() <= 32 &&
           incomingPass.length() <= 63 &&
           (incomingPass.length() == 0 || incomingPass.length() >= 8);
+        const bool credentialsChanged = !wifiCredentialsLoaded ||
+          wifiSsidRuntime != incomingSsid || wifiPassRuntime != incomingPass;
         if (validCredentials && saveWifiCredentialsToNvs(incomingSsid, incomingPass) &&
             loadWifiCredentials() && wifiSsidRuntime == incomingSsid &&
             wifiPassRuntime == incomingPass) {
-          interboardWifiConnectPending = true;
+          // MASTER may retransmit WIFI when WIFI:ACK is lost. Do not restart
+          // an in-progress BACKUP router connection for identical credentials.
+          if (credentialsChanged) {
+            interboardWifiConnectPending = true;
+            Serial.println("[WiFi-LINK] New MASTER credentials saved; BACKUP connection queued (values hidden)");
+          } else {
+            Serial.println("[WiFi-LINK] Duplicate MASTER credentials verified; existing connection attempt preserved");
+          }
           InterboardUart.print("WIFI:ACK\n");
-          Serial.println("[WiFi-LINK] MASTER credentials saved to BACKUP NVS; connection queued (values hidden)");
         } else {
           InterboardUart.print("WIFI:NACK\n");
           Serial.println("[WiFi-LINK] MASTER credentials rejected or NVS verification failed");
