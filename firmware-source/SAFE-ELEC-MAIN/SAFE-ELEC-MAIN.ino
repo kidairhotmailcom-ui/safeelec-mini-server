@@ -34,6 +34,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
+#include "SafeElecTypes.h"
 #include "BackupRomFlasher.h"
 #include "secrets.h"
 #ifndef SAFE_ELEC_SETUP_AP_PASSWORD
@@ -405,22 +406,7 @@ static void pzemPoll() {
 // ==============================================================
 // โครงสร้างข้อมูล
 // ==============================================================
-struct TimerSchedule {
-  bool enabled;
-  int hourOn;
-  int minuteOn;
-  int hourOff;
-  int minuteOff;
-  bool activeDays[7];
-};
 
-struct DeviceConfig {
-  char deviceName[32];
-  char customerType[16];
-  TimerSchedule timer[6];
-  bool autoBackupEnabled;
-  int brightnessThreshold;
-};
 
 struct SystemState {
   bool mainOnline;
@@ -472,9 +458,7 @@ const char* EV_NAMES[EV_COUNT] = {
   "CMD_REJECT", "ELEC_ALERT"
 };
 
-enum RelaySource { SRC_TIMER, SRC_MANUAL, SRC_PIR, SRC_SAFETY, SRC_FAILOVER };
 
-struct AlertMsg { char text[200]; bool urgent; };
 
 // ==============================================================
 // ตัวแปร Global
