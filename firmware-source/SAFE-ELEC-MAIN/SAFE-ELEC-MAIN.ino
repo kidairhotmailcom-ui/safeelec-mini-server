@@ -2868,7 +2868,6 @@ void jarvisBackupRomOtaTick() {
 
   JsonObjectConst manifest = root["authorization"].as<JsonObjectConst>();
   const String firmwareUrl = root["firmware_url"] | "";
-  const String targetVersion = manifest["firmware_version"] | "";
   String updateId, targetVersion, unusedUrl, nonce, expectedSha256;
   uint32_t expectedSize = 0;
   if (!jarvisVerifyFirmwareManifestForDevice(manifest, "SAFE-001-BAK",
