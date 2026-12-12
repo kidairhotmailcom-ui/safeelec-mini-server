@@ -3,6 +3,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "firmware-source/SAFE-ELEC-MAIN/SAFE-ELEC-MAIN.ino").read_text(encoding="utf-8")
+BACKUP_ROM = (ROOT / "firmware-source/SAFE-ELEC-MAIN/BackupRomFlasher.h").read_text(encoding="utf-8")
 
 
 class Pzem004tMasterTests(unittest.TestCase):
@@ -11,7 +12,7 @@ class Pzem004tMasterTests(unittest.TestCase):
         self.assertIn("#define PZEM_TX_PIN 21", MAIN)
         self.assertIn("static HardwareSerial PzemUart(0);", MAIN)
         self.assertIn("static HardwareSerial InterboardUart(2);", MAIN)
-        self.assertIn("BackupRomUart(1)", MAIN)
+        self.assertIn("BackupRomUart(1)", BACKUP_ROM)
 
     def test_pzem_supports_single_and_three_phase_modes(self):
         self.assertIn("#define PZEM_PHASE_MODE 3", MAIN)
