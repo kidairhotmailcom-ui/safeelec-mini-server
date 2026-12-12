@@ -1286,8 +1286,14 @@ void sendHeartbeat() {
 
   unsigned long now = millis();
 
+  // Reload MASTER's saved router credentials if they were not available
+  // when Wi-Fi startup ran. Never print the SSID or password.
+  if (!wifiCredentialsLoaded) {
+    loadWifiCredentials();
+  }
+
   // Send MASTER's current router credentials to BACKUP over the existing UART.
-  // The payload is never printed; BACKUP ACKs only after NVS persistence succeeds.
+  // Retry every 5 seconds until BACKUP confirms NVS persistence with WIFI:ACK.
   if (wifiCredentialsLoaded && !wifiCredentialsAcked &&
       (lastWifiCredentialsSendMs == 0 || now - lastWifiCredentialsSendMs >= 5000UL)) {
     lastWifiCredentialsSendMs = now;
