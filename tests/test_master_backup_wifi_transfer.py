@@ -19,9 +19,13 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         self.assertIn("serializeJson(wifiDoc, wifiPayload, sizeof(wifiPayload))", sender)
         self.assertIn("lastWifiCredentialsLoadAttemptMs", sender)
         self.assertIn("now - lastWifiCredentialsLoadAttemptMs >= 5000UL", sender)
-        self.assertNotIn('Serial.printf("[UART RX RAW] %s', sender)
-        self.assertNotIn("rxAscii", sender)
-        self.assertNotIn("rxBytes", sender)
+        self.assertIn('if (line.startsWith("WIFI:"))', sender)
+        self.assertIn('Wi-Fi frame received; bytes=', sender)
+        self.assertIn('payload hidden', sender)
+        self.assertIn('Serial.printf("[UART RX RAW] %s\\\\n", line.c_str());', sender)
+        self.assertIn('Serial.print("[BACKUP FACTORY RX] HEX=");', sender)
+        self.assertIn('line == "WIFI:NACK"', sender)
+        self.assertIn('diagnosticLength = line.length() < 32 ? line.length() : 32', sender)
 
     def test_backup_validates_persists_and_queues_nonblocking_connect(self):
         start = BACKUP.index("void checkHeartbeat() {")
