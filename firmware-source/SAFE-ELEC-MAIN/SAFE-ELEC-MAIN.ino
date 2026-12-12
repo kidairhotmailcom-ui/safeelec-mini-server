@@ -1198,10 +1198,10 @@ void sendHeartbeat() {
       if (line.length() > 0) {
         // Restore UART diagnostics for protocol frames, but never print Wi-Fi payloads.
         if (line.startsWith("WIFI:")) {
-          Serial.printf("[UART RX] Wi-Fi frame received; bytes=%u (payload hidden)\\n",
+          Serial.printf("[UART RX] Wi-Fi frame received; bytes=%u (payload hidden)\n",
                         (unsigned)line.length());
         } else {
-          Serial.printf("[UART RX RAW] %s\\n", line.c_str());
+          Serial.printf("[UART RX RAW] %s\n", line.c_str());
           Serial.print("[BACKUP FACTORY RX] HEX=");
           const size_t diagnosticLength = line.length() < 32 ? line.length() : 32;
           for (size_t i = 0; i < diagnosticLength; ++i) {
