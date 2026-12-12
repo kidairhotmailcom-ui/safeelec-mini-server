@@ -47,6 +47,8 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         self.assertIn("if (interboardWifiConnectPending && wifiCredentialsLoaded)", wifi_tick)
         self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", wifi_tick)
         self.assertIn("if (up && cloudOnline && interboardWifiCloudAckPending)", wifi_tick)
+        self.assertIn('cloudResult(code >= 200 && code < 300, "status");', BACKUP)
+        self.assertNotIn('cloudResult(code > 0 && code < 500, "status");', BACKUP)
         self.assertIn(r'InterboardUart.print("WIFI:ACK\n");', wifi_tick)
 
     def test_existing_uart_and_relay_pin_definitions_are_unchanged(self):
