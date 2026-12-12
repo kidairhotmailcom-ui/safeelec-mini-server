@@ -1181,39 +1181,16 @@ void sendHeartbeat() {
 
   // รับข้อมูลจาก BACKUP ที่ขา RX โดยเก็บข้อมูลดิบไว้แสดงผล
   // และตรวจ ACK แยกต่างหาก ไม่ใช้ข้อมูล Factory ไปเปลี่ยนสถานะ Link
-  static char rxAscii[33];
-  static uint8_t rxBytes[32];
-  static size_t rxCount = 0;
-  static unsigned long lastRxByteMs = 0;
   static bool factoryReceived = false;
   static unsigned long lastFactoryRequestMs = 0;
   static bool wifiCredentialsAcked = false;
   static unsigned long lastWifiCredentialsSendMs = 0;
-
-  auto flushFactoryRx = [&]() {
-    if (rxCount == 0) return;
-    Serial.print("[BACKUP FACTORY RX] HEX=");
-    for (size_t i = 0; i < rxCount; ++i) {
-      Serial.printf("%02X", rxBytes[i]);
-      if (i + 1 < rxCount) Serial.print(' ');
-    }
-    Serial.print(" ASCII=");
-    for (size_t i = 0; i < rxCount; ++i) {
-      char c = rxAscii[i];
-      Serial.print((c >= 32 && c <= 126) ? c : '.');
-    }
-    Serial.println();
-    rxCount = 0;
-  };
+  static unsigned long lastWifiCredentialsLoadAttemptMs = 0;
 
   while (InterboardUart.available()) {
     int value = InterboardUart.read();
     if (value < 0) break;
     uint8_t b = (uint8_t)value;
-    rxBytes[rxCount] = b;
-    rxAscii[rxCount] = (b >= 32 && b <= 126) ? (char)b : '.';
-    ++rxCount;
-    lastRxByteMs = millis();
 
     if (b == '\n') {
       String line = interboardRxLine;
@@ -1279,16 +1256,16 @@ void sendHeartbeat() {
       }
     }
 
-    if (rxCount >= 32) flushFactoryRx();
   }
-
-  if (rxCount > 0 && millis() - lastRxByteMs >= 40) flushFactoryRx();
 
   unsigned long now = millis();
 
-  // Reload MASTER's saved router credentials if they were not available
-  // when Wi-Fi startup ran. Never print the SSID or password.
-  if (!wifiCredentialsLoaded) {
+  // Retry loading MASTER's saved credentials at a bounded interval if NVS
+  // was unavailable during startup. Never print credential values.
+  if (!wifiCredentialsLoaded &&
+      (lastWifiCredentialsLoadAttemptMs == 0 ||
+       now - lastWifiCredentialsLoadAttemptMs >= 5000UL)) {
+    lastWifiCredentialsLoadAttemptMs = now;
     loadWifiCredentials();
   }
 
