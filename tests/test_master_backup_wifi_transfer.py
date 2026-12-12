@@ -8,23 +8,30 @@ BACKUP = (ROOT / "firmware-source/SAFE-ELEC-BACKUP/SAFE-ELEC-BACKUP.ino").read_t
 
 class MasterBackupWifiTransferTests(unittest.TestCase):
     def test_master_sends_runtime_credentials_until_backup_persist_ack(self):
-        sender = MAIN.split("void sendHeartbeat() {", 1)[1].split("void checkHeartbeat() {", 1)[0]
+        start = MAIN.index("void sendHeartbeat() {")
+        end = MAIN.index("void checkHeartbeat() {", start)
+        sender = MAIN[start:end]
         self.assertIn('wifiDoc["ssid"] = wifiSsidRuntime;', sender)
         self.assertIn('wifiDoc["pass"] = wifiPassRuntime;', sender)
         self.assertIn('InterboardUart.print("WIFI:");', sender)
         self.assertIn('line == "WIFI:ACK"', sender)
         self.assertIn("wifiCredentialsAcked = true;", sender)
-        self.assertIn("values hidden", sender)
-        self.assertNotIn('Serial.printf("[WiFi-LINK].*wifiPassRuntime', sender)
+        self.assertIn("serializeJson(wifiDoc, wifiPayload, sizeof(wifiPayload))", sender)
 
     def test_backup_validates_persists_and_queues_nonblocking_connect(self):
-        receiver = BACKUP.split("void checkHeartbeat() {", 1)[1].split("void switchToBackup() {", 1)[0]
+        start = BACKUP.index("void checkHeartbeat() {")
+        end = BACKUP.index("void switchToBackup() {", start)
+        receiver = BACKUP[start:end]
         self.assertIn('interboardRxLine.startsWith("WIFI:")', receiver)
         self.assertIn("saveWifiCredentialsToNvs(incomingSsid, incomingPass)", receiver)
         self.assertIn("loadWifiCredentials()", receiver)
-        self.assertIn('InterboardUart.print("WIFI:ACK\\n");', receiver)
+        self.assertIn(r'InterboardUart.print("WIFI:ACK\n");', receiver)
+        self.assertIn(r'InterboardUart.print("WIFI:NACK\n");', receiver)
         self.assertIn("interboardWifiConnectPending = true;", receiver)
-        wifi_tick = BACKUP.split("void wifiTick() {", 1)[1].split("// ==============================================================", 1)[0]
+
+        start = BACKUP.index("void wifiTick() {")
+        end = BACKUP.index("// ==============================================================", start)
+        wifi_tick = BACKUP[start:end]
         self.assertIn("if (interboardWifiConnectPending && wifiCredentialsLoaded)", wifi_tick)
         self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", wifi_tick)
 
@@ -35,10 +42,19 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
             self.assertIn("#define INTERBOARD_UART_BAUD   115200", source)
             for pin in range(11, 17):
                 self.assertIn(f"#define PIN_RELAY_Z{pin - 10}        {pin}", source)
-        self.assertIn('InterboardUart.print("FACTORY:GET\\n");', MAIN)
-        self.assertIn('InterboardUart.printf("PING:%lu\\n"', MAIN)
+
+        self.assertIn(r'InterboardUart.print("FACTORY:GET\n");', MAIN)
+        self.assertIn(r'InterboardUart.printf("PING:%lu\n"', MAIN)
         self.assertIn('interboardRxLine == "FACTORY:GET"', BACKUP)
-        self.assertIn('InterboardUart.printf("ACK:%lu\\n"', BACKUP)
+        self.assertIn(r'InterboardUart.printf("ACK:%lu\n"', BACKUP)
+
+    def test_credentials_are_not_written_to_serial_logs(self):
+        for source in (MAIN, BACKUP):
+            for line in source.splitlines():
+                if "Serial." in line:
+                    self.assertNotIn("wifiPassRuntime", line)
+                    self.assertNotIn("incomingPass", line)
+                    self.assertNotIn("wifiPayload", line)
 
 
 if __name__ == "__main__":
