@@ -42,7 +42,7 @@
 #endif
 
 // Keep diagnostic Serial on the ESP32-S3 Hardware CDC/JTAG USB interface.
-// Inter-board UART uses the board-provided TX/RX symbols below; do not hard-code GPIO numbers.
+// Inter-board UART2 uses dedicated GPIO17/18; USB diagnostics remain on Hardware CDC.
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || !ARDUINO_USB_CDC_ON_BOOT || !defined(ARDUINO_USB_MODE) || !ARDUINO_USB_MODE
 #error "SAFE-ELEC requires USBMode=hwcdc for the USB diagnostic Serial interface."
 #endif
@@ -346,17 +346,17 @@ static void pzemPoll() {
 #define ESTOP_ACTIVE_LEVEL  LOW
 
 // ---------- SAFE-ELEC V4.2: inter-board UART heartbeat ----------
-// Use the ESP32-S3 board-labelled TX/RX pins on both boards.
-// MASTER TX -> BACKUP RX; MASTER RX <- BACKUP TX; GND shared.
-#define INTERBOARD_UART_TX_PIN TX
-#define INTERBOARD_UART_RX_PIN RX
+// Dedicated inter-board UART2 pins on both boards.
+// MASTER GPIO17 (TX) -> BACKUP GPIO18 (RX); MASTER GPIO18 (RX) <- BACKUP GPIO17 (TX); GND shared.
+#define INTERBOARD_UART_TX_PIN 17
+#define INTERBOARD_UART_RX_PIN 18
 #define INTERBOARD_UART_BAUD   115200
 
 // ---------- SAFE-ELEC V4.2: MASTER-to-BACKUP control wiring ----------
 // Physical wiring: MASTER TX -> BACKUP RX; MASTER RX <- BACKUP TX; GND -> GND.
 // BOOT: MASTER GPIO0 -> BACKUP GPIO0 directly (NO PC817); use open-drain LOW/release.
 // RESET: MASTER reset-control SR3 Q6 -> PC817 -> BACKUP RST/EN.
-// Do not substitute GPIO17/18. GPIO0 direct control is only used after MASTER has booted.
+// GPIO17/18 are reserved for inter-board UART2. GPIO0 direct control is only used after MASTER has booted.
 #define BACKUP_UART_TX_PIN   TX
 #define BACKUP_UART_RX_PIN   RX
 #define BACKUP_BOOT_CTRL_PIN 0
@@ -786,7 +786,7 @@ struct EepromLock {
 bool pinCanOutput(int pin) {
   // YD-ESP32-23 / ESP32-S3 N16R8: allow only verified exposed general-purpose pins.
   return ((pin >= 1 && pin <= 2) ||
-          (pin >= 4 && pin <= 18) ||
+          (pin >= 4 && pin <= 16) ||
           pin == 21 ||
           (pin >= 38 && pin <= 42) ||
           pin == 47);
@@ -1927,7 +1927,7 @@ void wifiTick() {
 // ==============================================================
 // ==============================================================
 // SAFE-ELEC local discovery listener (MASTER receives BACKUP over Wi-Fi LAN)
-// GPIO17/18 heartbeat wiring and protocol remain unchanged.
+// Inter-board heartbeat uses UART2 on GPIO17 (TX) / GPIO18 (RX).
 // ==============================================================
 void backupDiscoveryTick() {
   if (!IS_MAIN_DEVICE || WiFi.status() != WL_CONNECTED || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return;
