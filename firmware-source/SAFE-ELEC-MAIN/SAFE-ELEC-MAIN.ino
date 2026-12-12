@@ -2243,7 +2243,7 @@ void cloudTask(void* param) {
       checkCloudCommand();
       sendCloudStatus();
       syncConfigFromCloud();
-      jarvisFirmwareOtaTick();
+      jarvisFirmwareOtaTick(SYS_VER);
       jarvisBackupRomOtaTick();
     }
     vTaskDelay(pdMS_TO_TICKS(100));
@@ -2868,11 +2868,10 @@ void jarvisBackupRomOtaTick() {
 
   JsonObjectConst manifest = root["authorization"].as<JsonObjectConst>();
   const String firmwareUrl = root["firmware_url"] | "";
-  const String targetVersion = manifest["firmware_version"] | "";
-  String updateId, unusedUrl, nonce, expectedSha256;
+  String updateId, targetVersion, unusedUrl, nonce, expectedSha256;
   uint32_t expectedSize = 0;
   if (!jarvisVerifyFirmwareManifestForDevice(manifest, "SAFE-001-BAK",
-      updateId, unusedUrl, nonce, expectedSize, expectedSha256) ||
+      updateId, targetVersion, unusedUrl, nonce, expectedSize, expectedSha256) ||
       targetVersion.length() == 0 || firmwareUrl.length() < 40) {
     Serial.println("[JARVIS BAK ROM] rejected invalid/expired BACKUP manifest");
     return;

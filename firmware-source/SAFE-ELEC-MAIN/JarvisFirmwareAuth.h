@@ -58,6 +58,7 @@ static bool jarvisVerifyFirmwareManifestForDevice(
     JsonObjectConst manifest,
     const String& expectedDeviceId,
     String& updateId,
+    String& targetFirmwareVersion,
     String& firmwareUrl,
     String& nonce,
     uint32_t& firmwareSize,
@@ -72,7 +73,7 @@ static bool jarvisVerifyFirmwareManifestForDevice(
   const String deviceId = manifest["device_id"] | "";
   const String role = manifest["device_role"] | "";
   const String customerId = manifest["customer_id"] | "";
-  const String version = manifest["firmware_version"] | "";
+  targetFirmwareVersion = manifest["firmware_version"] | "";
   updateId = manifest["update_id"] | "";
   nonce = manifest["nonce"] | "";
   expectedSha256 = manifest["firmware_sha256"] | "";
@@ -83,7 +84,7 @@ static bool jarvisVerifyFirmwareManifestForDevice(
 
   if (deviceId != expectedDeviceId || !jarvisSafeCanonicalField(customerId, 64) ||
       !jarvisSafeCanonicalField(updateId, 64) || !jarvisSafeCanonicalField(nonce, 96) ||
-      !jarvisSafeCanonicalField(version, 64) || !jarvisIsHexSha256(expectedSha256) ||
+      !jarvisSafeCanonicalField(targetFirmwareVersion, 64) || !jarvisIsHexSha256(expectedSha256) ||
       firmwareSize == 0 || firmwareSize > JARVIS_MAX_FIRMWARE_BYTES) return false;
 
   if ((deviceId == "SAFE-001" && role != "MASTER") ||
@@ -103,13 +104,14 @@ static bool jarvisVerifyFirmwareManifestForDevice(
 static bool jarvisVerifyFirmwareManifest(
     JsonObjectConst manifest,
     String& updateId,
+    String& targetFirmwareVersion,
     String& firmwareUrl,
     String& nonce,
     uint32_t& firmwareSize,
     String& expectedSha256
 ) {
   return jarvisVerifyFirmwareManifestForDevice(manifest, String(DEVICE_ID),
-      updateId, firmwareUrl, nonce, firmwareSize, expectedSha256);
+      updateId, targetFirmwareVersion, firmwareUrl, nonce, firmwareSize, expectedSha256);
 }
 
 static bool jarvisFirmwarePost(const char* path, const String& payload, int& httpCode) {
@@ -127,12 +129,13 @@ static bool jarvisFirmwarePost(const char* path, const String& payload, int& htt
   return httpCode >= 200 && httpCode < 300;
 }
 
-static bool jarvisFirmwareReport(const String& updateId, const char* status, const String& message = "") {
+static bool jarvisFirmwareReport(const String& updateId, const char* status, const String& message = "", const String& firmwareVersion = "") {
   StaticJsonDocument<384> doc;
   doc["device_id"] = DEVICE_ID;
   doc["update_id"] = updateId;
   doc["status"] = status;
   doc["message"] = message.substring(0, 240);
+  if (firmwareVersion.length()) doc["firmware_version"] = firmwareVersion;
   String payload;
   serializeJson(doc, payload);
   int code = 0;
@@ -168,7 +171,8 @@ static bool jarvisFirmwareDownloadAndInstall(
     const String& updateId,
     const String& firmwareUrl,
     uint32_t expectedSize,
-    const String& expectedSha256
+    const String& expectedSha256,
+    const String& expectedVersion
 ) {
   WiFiClientSecure client;
   client.useBuiltinCACertBundle();
@@ -251,7 +255,29 @@ static bool jarvisFirmwareDownloadAndInstall(
     return false;
   }
 
+  Preferences otaPrefs;
+  if (!otaPrefs.begin("jarvis-ota", false)) {
+    jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_UNAVAILABLE", true);
+    return false;
+  }
+  const size_t sizeId = otaPrefs.putString("pending_id", updateId);
+  const size_t sizeVersion = otaPrefs.putString("pending_ver", expectedVersion);
+  if (sizeId == 0 || sizeVersion == 0) {
+    otaPrefs.remove("pending_id");
+    otaPrefs.remove("pending_ver");
+    otaPrefs.end();
+    jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_WRITE_FAILED", true);
+    return false;
+  }
+  otaPrefs.end();
+
   if (!Update.end()) {
+    Preferences clearPrefs;
+    if (clearPrefs.begin("jarvis-ota", false)) {
+      clearPrefs.remove("pending_id");
+      clearPrefs.remove("pending_ver");
+      clearPrefs.end();
+    }
     jarvisFirmwareFail(updateId, "OTA_FINALIZE_FAILED", true);
     return false;
   }
@@ -264,11 +290,41 @@ static bool jarvisFirmwareDownloadAndInstall(
   return true;
 }
 
-static void jarvisFirmwareOtaTick() {
+static void jarvisFirmwareReportBootConfirmation(const char* runningVersion) {
+  static uint32_t lastAttempt = 0;
+  if (millis() - lastAttempt < 10000) return;
+  lastAttempt = millis();
+
+  Preferences prefs;
+  if (!prefs.begin("jarvis-ota", false)) return;
+  const String updateId = prefs.getString("pending_id", "");
+  const String expectedVersion = prefs.getString("pending_ver", "");
+  prefs.end();
+  if (updateId.length() != 36 || expectedVersion.length() == 0) return;
+
+  const String actualVersion = String(runningVersion ? runningVersion : "");
+  const bool versionMatches = actualVersion == expectedVersion;
+  const bool recorded = versionMatches
+      ? jarvisFirmwareReport(updateId, "booted", "Running firmware version confirmed after reboot", actualVersion)
+      : jarvisFirmwareReport(updateId, "failed", "BOOT_VERSION_MISMATCH: " + actualVersion, actualVersion);
+  Serial.printf("[JARVIS OTA] %s post-boot update=%s expected=%s actual=%s report=%s\n",
+      DEVICE_ID, updateId.c_str(), expectedVersion.c_str(), actualVersion.c_str(), recorded ? "OK" : "RETRY");
+  if (recorded) {
+    Preferences clearPrefs;
+    if (clearPrefs.begin("jarvis-ota", false)) {
+      clearPrefs.remove("pending_id");
+      clearPrefs.remove("pending_ver");
+      clearPrefs.end();
+    }
+  }
+}
+
+static void jarvisFirmwareOtaTick(const char* runningVersion = "") {
   // BACKUP firmware is delivered only by MASTER through ROM UART.
   if (!IS_MAIN_DEVICE) return;
   static uint32_t lastPoll = 0;
   if (strlen(SAFE_ELEC_DEVICE_TOKEN) < 32 || WiFi.status() != WL_CONNECTED) return;
+  jarvisFirmwareReportBootConfirmation(runningVersion);
   if (millis() - lastPoll < 60000) return;
   lastPoll = millis();
   if (time(nullptr) < 1700000000) return;
@@ -304,9 +360,9 @@ static void jarvisFirmwareOtaTick() {
 
   JsonObjectConst manifest = root["authorization"].as<JsonObjectConst>();
   const String firmwareUrl = root["firmware_url"] | "";
-  String updateId, signedUrl, nonce, expectedSha256;
+  String updateId, targetFirmwareVersion, signedUrl, nonce, expectedSha256;
   uint32_t expectedSize = 0;
-  if (!jarvisVerifyFirmwareManifest(manifest, updateId, signedUrl, nonce,
+  if (!jarvisVerifyFirmwareManifest(manifest, updateId, targetFirmwareVersion, signedUrl, nonce,
       expectedSize, expectedSha256) || firmwareUrl.length() < 20 ||
       !firmwareUrl.startsWith("https://")) {
     Serial.printf("[JARVIS OTA] %s rejected invalid/expired manifest or URL; time=%ld size=%lu\n", DEVICE_ID, (long)time(nullptr), (unsigned long)expectedSize);
@@ -345,5 +401,5 @@ static void jarvisFirmwareOtaTick() {
     jarvisFirmwareFail(updateId, "JARVIS_RECEIVING_STATUS_NOT_RECORDED", false);
     return;
   }
-  jarvisFirmwareDownloadAndInstall(updateId, firmwareUrl, expectedSize, expectedSha256);
+  jarvisFirmwareDownloadAndInstall(updateId, firmwareUrl, expectedSize, expectedSha256, targetFirmwareVersion);
 }
