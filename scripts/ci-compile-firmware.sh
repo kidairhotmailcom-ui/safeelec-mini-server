@@ -103,14 +103,23 @@ printf '%s  %s\n' "$ARDUINO_CLI_SHA256" "$CLI_ARCHIVE" | sha256sum --check --sta
 tar -xzf "$CLI_ARCHIVE" -C "$CLI_DIR" arduino-cli
 CLI="$CLI_DIR/arduino-cli"
 
+echo "== Stage 1/8: verify Arduino CLI =="
 "$CLI" version
+echo "== Stage 2/8: initialize Arduino CLI config =="
 "$CLI" config init --overwrite
+echo "== Stage 3/8: update ESP32 package index =="
 "$CLI" core update-index --additional-urls "$ESP32_INDEX"
+echo "== Stage 4/8: install ESP32 core 3.3.12 =="
 "$CLI" core install esp32:esp32@3.3.12 --additional-urls "$ESP32_INDEX"
+echo "== Stage 5/8: install U8g2 2.36.19 =="
 "$CLI" lib install "U8g2@2.36.19"
+echo "== Stage 6/8: install OneWire 2.3.8 =="
 "$CLI" lib install "OneWire@2.3.8"
+echo "== Stage 7/8: install DallasTemperature 4.0.6 =="
 "$CLI" lib install "DallasTemperature@4.0.6"
+echo "== Stage 8/8: install ArduinoJson 6.21.5 =="
 "$CLI" lib install "ArduinoJson@6.21.5"
+echo "== Toolchain setup complete; next stage is firmware preparation =="
 
 write_secrets_header() {
   local role="$1"
@@ -165,15 +174,19 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
+  printf '== Prepare %s compile credentials header (mode=%s) ==\n' "$role" "$CREDENTIAL_MODE"
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
   else
     CREATED_BACKUP_SECRETS=1
   fi
   write_secrets_header "$role" "$secrets"
+  echo "== Prepared $role compile credentials header (values hidden) =="
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
+  echo "== Compiler diagnostics enabled for $role =="
   "$CLI" compile \
+    --verbose \
     --fqbn "$FQBN" \
     --warnings all \
     --build-path "$build_path" \

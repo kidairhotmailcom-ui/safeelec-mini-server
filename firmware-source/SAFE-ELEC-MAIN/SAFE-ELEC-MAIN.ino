@@ -34,6 +34,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
+#include "SafeElecTypes.h"
 #include "BackupRomFlasher.h"
 #include "secrets.h"
 #ifndef SAFE_ELEC_SETUP_AP_PASSWORD
@@ -202,6 +203,130 @@ float HUMI_HIGH_LIMIT       = 75.0;
 #define PIN_GND_SENS_RES     9
 #define PIN_GND_SENS_VOLT   10
 
+// ---------- PZEM-004T V3.0 (MASTER only; independent UART0) ----------
+// GPIO5 = ESP32 RX (connect to PZEM TX through a 5V->3.3V level shifter)
+// GPIO21 = ESP32 TX (connect to PZEM RX); common GND.
+// UART1 is reserved for BACKUP ROM flashing; UART2 remains MASTER/BACKUP heartbeat.
+#define PZEM_RX_PIN 5
+#define PZEM_TX_PIN 21
+#define PZEM_BAUD 9600
+#define PZEM_PHASE_MODE 3 // 1 = single-phase (address 1), 3 = three-phase (addresses 1,2,3)
+#define PZEM_ADDR_L1 0x01
+#define PZEM_ADDR_L2 0x02
+#define PZEM_ADDR_L3 0x03
+static HardwareSerial PzemUart(0);
+struct PzemReading {
+  float voltage = NAN;
+  float current = NAN;
+  float powerW = NAN;
+  float energyWh = NAN;
+  float frequency = NAN;
+  float pf = NAN;
+  bool valid = false;
+};
+static PzemReading pzemPhase[3];
+static unsigned long pzemLastPollMs = 0;
+static const uint8_t PZEM_DEFAULT_ADDR = 0xF8;
+
+static uint16_t pzemCrc16(const uint8_t* data, size_t len) {
+  uint16_t crc = 0xFFFF;
+  for (size_t i = 0; i < len; ++i) {
+    crc ^= data[i];
+    for (uint8_t bit = 0; bit < 8; ++bit)
+      crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
+  }
+  return crc;
+}
+
+static bool pzemExchange(const uint8_t* request, size_t requestLen,
+                         uint8_t* response, size_t responseLen,
+                         uint16_t timeoutMs = 150) {
+  while (PzemUart.available()) PzemUart.read();
+  PzemUart.write(request, requestLen);
+  PzemUart.flush();
+  const unsigned long started = millis();
+  size_t received = 0;
+  while (received < responseLen && millis() - started < timeoutMs) {
+    while (PzemUart.available() && received < responseLen)
+      response[received++] = (uint8_t)PzemUart.read();
+    if (received < responseLen) delay(1);
+  }
+  if (received != responseLen) return false;
+  const uint16_t crc = pzemCrc16(response, responseLen - 2);
+  return response[responseLen - 2] == (uint8_t)(crc & 0xFF) &&
+         response[responseLen - 1] == (uint8_t)(crc >> 8);
+}
+
+static bool pzemRead(uint8_t address, PzemReading& out) {
+  uint8_t request[8] = { address, 0x04, 0x00, 0x00, 0x00, 0x0A, 0, 0 };
+  uint16_t crc = pzemCrc16(request, 6);
+  request[6] = (uint8_t)(crc & 0xFF);
+  request[7] = (uint8_t)(crc >> 8);
+  uint8_t response[25] = {0};
+  if (!pzemExchange(request, sizeof(request), response, sizeof(response))) return false;
+  if (response[0] != address || response[1] != 0x04 || response[2] != 0x14) return false;
+
+  auto u16 = [&](int i) -> uint16_t {
+    return ((uint16_t)response[i] << 8) | response[i + 1];
+  };
+  auto u32 = [&](int i) -> uint32_t {
+    return ((uint32_t)response[i] << 24) | ((uint32_t)response[i + 1] << 16) |
+           ((uint32_t)response[i + 2] << 8) | response[i + 3];
+  };
+  out.voltage = u16(3) / 10.0f;
+  out.current = u32(5) / 1000.0f;
+  out.powerW = u32(9) / 10.0f;
+  out.energyWh = (float)u32(13);
+  out.frequency = u16(17) / 10.0f;
+  out.pf = u16(19) / 100.0f;
+  out.valid = isfinite(out.voltage) && out.voltage > 0 &&
+              isfinite(out.current) && isfinite(out.powerW);
+  return out.valid;
+}
+
+// Run with exactly ONE factory-default PZEM (address 0xF8) connected.
+// Commands PZEM_SET_L1 / L2 / L3 assign its unique bus address.
+static bool pzemAssignAddress(uint8_t newAddress) {
+  uint8_t request[8] = { PZEM_DEFAULT_ADDR, 0x06, 0x00, 0x02, 0x00, newAddress, 0, 0 };
+  uint16_t crc = pzemCrc16(request, 6);
+  request[6] = (uint8_t)(crc & 0xFF);
+  request[7] = (uint8_t)(crc >> 8);
+  uint8_t response[8] = {0};
+  return pzemExchange(request, sizeof(request), response, sizeof(response), 250) &&
+         response[0] == PZEM_DEFAULT_ADDR && response[1] == 0x06 &&
+         response[5] == newAddress;
+}
+
+static void pzemBegin() {
+  if (!IS_MAIN_DEVICE) return;
+  PzemUart.begin(PZEM_BAUD, SERIAL_8N1, PZEM_RX_PIN, PZEM_TX_PIN);
+  PzemUart.setTimeout(150);
+  Serial.printf("[PZEM] UART0 ready RX=GPIO%d TX=GPIO%d baud=%d mode=%d-phase; addresses 1/2/3\n",
+                PZEM_RX_PIN, PZEM_TX_PIN, PZEM_BAUD, PZEM_PHASE_MODE);
+  Serial.println("[PZEM] Set each module address separately while ONLY that factory-default module is connected.");
+}
+
+static void pzemPoll() {
+  if (!IS_MAIN_DEVICE || millis() - pzemLastPollMs < 2000) return;
+  pzemLastPollMs = millis();
+  const uint8_t addresses[3] = { PZEM_ADDR_L1, PZEM_ADDR_L2, PZEM_ADDR_L3 };
+  const int count = (PZEM_PHASE_MODE == 1) ? 1 : 3;
+  for (int i = 0; i < count; ++i) {
+    PzemReading reading;
+    if (pzemRead(addresses[i], reading)) {
+      pzemPhase[i] = reading;
+      Serial.printf("[PZEM] L%d OK V=%.1fV I=%.3fA P=%.1fW E=%.0fWh F=%.1fHz PF=%.2f\n",
+                    i + 1, reading.voltage, reading.current, reading.powerW,
+                    reading.energyWh, reading.frequency, reading.pf);
+    } else {
+      pzemPhase[i].valid = false;
+      Serial.printf("[PZEM] L%d NO RESPONSE/CRC ERROR (address=0x%02X)\n",
+                    i + 1, addresses[i]);
+    }
+  }
+}
+
+
 // ---------- รีเลย์ 6 วงจร ----------
 #define PIN_RELAY_Z1        11
 #define PIN_RELAY_Z2        12
@@ -281,22 +406,7 @@ float HUMI_HIGH_LIMIT       = 75.0;
 // ==============================================================
 // โครงสร้างข้อมูล
 // ==============================================================
-struct TimerSchedule {
-  bool enabled;
-  int hourOn;
-  int minuteOn;
-  int hourOff;
-  int minuteOff;
-  bool activeDays[7];
-};
 
-struct DeviceConfig {
-  char deviceName[32];
-  char customerType[16];
-  TimerSchedule timer[6];
-  bool autoBackupEnabled;
-  int brightnessThreshold;
-};
 
 struct SystemState {
   bool mainOnline;
@@ -348,9 +458,7 @@ const char* EV_NAMES[EV_COUNT] = {
   "CMD_REJECT", "ELEC_ALERT"
 };
 
-enum RelaySource { SRC_TIMER, SRC_MANUAL, SRC_PIR, SRC_SAFETY, SRC_FAILOVER };
 
-struct AlertMsg { char text[200]; bool urgent; };
 
 // ==============================================================
 // ตัวแปร Global
@@ -1461,29 +1569,56 @@ bool sampleAC(int pin, float& rmsCounts) {
 }
 
 void readElectricalSensors() {
-  float r;
-  currentL1 = sampleAC(PIN_SCT_L1, r) ? calcRMSCurrent(r) : NAN;
-  currentL2 = sampleAC(PIN_SCT_L2, r) ? calcRMSCurrent(r) : NAN;
-  currentL3 = sampleAC(PIN_SCT_L3, r) ? calcRMSCurrent(r) : NAN;
-  currentN = NAN;     // ไม่มีเซนเซอร์กระแสนิวทรัล — ไม่ประมาณค่า
-
-  if (sampleAC(PIN_VOLTAGE_SENS, r)) {
-    voltageLN = (r * V_REF / ADC_MAX) * VOLT_CAL_V_PER_V;
-    voltageL1L2 = voltageLN * sqrt(3.0f);     // คำนวณจาก L-N ไม่ได้วัดจริง
-    voltageL2L3 = voltageL1L2;
-    voltageL3L1 = voltageL1L2;
+  // PZEM readings are authoritative for AC voltage/current/power when enabled on MASTER.
+  pzemPoll();
+  if (IS_MAIN_DEVICE) {
+    if (pzemPhase[0].valid) {
+      voltageLN = pzemPhase[0].voltage;
+      currentL1 = pzemPhase[0].current;
+    } else {
+      voltageLN = currentL1 = NAN;
+    }
+    if (PZEM_PHASE_MODE == 3) {
+      currentL2 = pzemPhase[1].valid ? pzemPhase[1].current : NAN;
+      currentL3 = pzemPhase[2].valid ? pzemPhase[2].current : NAN;
+    } else {
+      currentL2 = currentL3 = NAN;
+    }
+    // PZEM-004T measures phase-to-neutral voltage; line-to-line values are not fabricated.
+    voltageL1L2 = voltageL2L3 = voltageL3L1 = NAN;
+    float totalW = 0.0f;
+    float pfSum = 0.0f;
+    int validCount = 0;
+    for (int i = 0; i < (PZEM_PHASE_MODE == 1 ? 1 : 3); ++i) {
+      if (pzemPhase[i].valid) {
+        totalW += pzemPhase[i].powerW;
+        pfSum += pzemPhase[i].pf;
+        ++validCount;
+      }
+    }
+    powerKW = validCount ? totalW / 1000.0f : NAN;
+    powerFactor = validCount ? pfSum / validCount : NAN;
   } else {
-    voltageLN = voltageL1L2 = voltageL2L3 = voltageL3L1 = NAN;
-  }
-
-  if (!isnan(voltageLN) && !isnan(currentL1) && !isnan(currentL2) && !isnan(currentL3)) {
-    powerKW = (voltageLN * (currentL1 + currentL2 + currentL3) * powerFactor) / 1000.0f;   // ประมาณ (PF สมมติ)
-  } else {
-    powerKW = NAN;
+    float r;
+    currentL1 = sampleAC(PIN_SCT_L1, r) ? calcRMSCurrent(r) : NAN;
+    currentL2 = sampleAC(PIN_SCT_L2, r) ? calcRMSCurrent(r) : NAN;
+    currentL3 = sampleAC(PIN_SCT_L3, r) ? calcRMSCurrent(r) : NAN;
+    currentN = NAN;
+    if (sampleAC(PIN_VOLTAGE_SENS, r)) {
+      voltageLN = (r * V_REF / ADC_MAX) * VOLT_CAL_V_PER_V;
+      voltageL1L2 = voltageLN * sqrt(3.0f);
+      voltageL2L3 = voltageL1L2;
+      voltageL3L1 = voltageL1L2;
+    } else {
+      voltageLN = voltageL1L2 = voltageL2L3 = voltageL3L1 = NAN;
+    }
+    if (!isnan(voltageLN) && !isnan(currentL1) && !isnan(currentL2) && !isnan(currentL3))
+      powerKW = (voltageLN * (currentL1 + currentL2 + currentL3) * powerFactor) / 1000.0f;
+    else powerKW = NAN;
   }
 
   float g = readAvgADC(PIN_GND_SENS_RES);
-  gndResistance = isnan(g) ? NAN : (g / ADC_MAX) * 100.0f;      // ⚠️ หน่วย/สเกลยังไม่ยืนยัน
+  gndResistance = isnan(g) ? NAN : (g / ADC_MAX) * 100.0f;
   float gv = readAvgADC(PIN_GND_SENS_VOLT);
   gndVoltage = isnan(gv) ? NAN : (gv / ADC_MAX) * V_REF * 10.0f;
 }
@@ -1949,6 +2084,25 @@ void sendCloudStatus() {
   doc["sens_temp"] = isnan(tC) ? String("รอข้อมูล") : String(tC, 1) + " °C";
   doc["sens_volt"] = isnan(voltageLN) ? String("รอข้อมูล") :
                      String(voltageLN, 1) + " V (ค่าที่คำนวณจาก L-N)";
+  doc["pzem_mode"] = IS_MAIN_DEVICE ? PZEM_PHASE_MODE : 0;
+  doc["pzem_l1_voltage"] = pzemPhase[0].valid ? pzemPhase[0].voltage : NAN;
+  doc["pzem_l1_current"] = pzemPhase[0].valid ? pzemPhase[0].current : NAN;
+  doc["pzem_l1_power_w"] = pzemPhase[0].valid ? pzemPhase[0].powerW : NAN;
+  doc["pzem_l1_energy_wh"] = pzemPhase[0].valid ? pzemPhase[0].energyWh : NAN;
+  doc["pzem_l1_frequency_hz"] = pzemPhase[0].valid ? pzemPhase[0].frequency : NAN;
+  doc["pzem_l1_pf"] = pzemPhase[0].valid ? pzemPhase[0].pf : NAN;
+  doc["pzem_l2_voltage"] = pzemPhase[1].valid ? pzemPhase[1].voltage : NAN;
+  doc["pzem_l2_current"] = pzemPhase[1].valid ? pzemPhase[1].current : NAN;
+  doc["pzem_l2_power_w"] = pzemPhase[1].valid ? pzemPhase[1].powerW : NAN;
+  doc["pzem_l2_energy_wh"] = pzemPhase[1].valid ? pzemPhase[1].energyWh : NAN;
+  doc["pzem_l2_frequency_hz"] = pzemPhase[1].valid ? pzemPhase[1].frequency : NAN;
+  doc["pzem_l2_pf"] = pzemPhase[1].valid ? pzemPhase[1].pf : NAN;
+  doc["pzem_l3_voltage"] = pzemPhase[2].valid ? pzemPhase[2].voltage : NAN;
+  doc["pzem_l3_current"] = pzemPhase[2].valid ? pzemPhase[2].current : NAN;
+  doc["pzem_l3_power_w"] = pzemPhase[2].valid ? pzemPhase[2].powerW : NAN;
+  doc["pzem_l3_energy_wh"] = pzemPhase[2].valid ? pzemPhase[2].energyWh : NAN;
+  doc["pzem_l3_frequency_hz"] = pzemPhase[2].valid ? pzemPhase[2].frequency : NAN;
+  doc["pzem_l3_pf"] = pzemPhase[2].valid ? pzemPhase[2].pf : NAN;
   doc["sens_ground"] = isnan(gndResistance) ? String("รอข้อมูล") :
                        String(gndResistance, 1) + " (สเกลยังไม่ยืนยัน)";
   // ไม่มีตัวแปรเซ็นเซอร์ความร้อนแยก จึงไม่ส่ง sens_heat เป็นค่าซ้ำหรือค่าคาดเดา
@@ -2468,7 +2622,17 @@ void serialDeviceCommandTick() {
       command.trim();
       command.toUpperCase();
       if (command == "SCAN4") scanDs18b20OnGpio4();
-      else if (command == "HELP" || command == "?") Serial.println("[COMMAND] พิมพ์ SCAN4 เพื่อตรวจ DS18B20 ที่ GPIO4");
+      else if (command == "PZEM_SET_L1" || command == "PZEM_SET_L2" || command == "PZEM_SET_L3") {
+        uint8_t address = command == "PZEM_SET_L1" ? PZEM_ADDR_L1 :
+                          (command == "PZEM_SET_L2" ? PZEM_ADDR_L2 : PZEM_ADDR_L3);
+        Serial.printf("[PZEM] Assigning default address 0xF8 to 0x%02X. Connect ONLY this module before command.\\n", address);
+        Serial.println(pzemAssignAddress(address) ?
+          "[PZEM] ADDRESS SET OK; power-cycle module." :
+          "[PZEM] ADDRESS SET FAILED; check UART wiring, power and level shifter.");
+      }
+      else if (command == "PZEM_READ") { pzemLastPollMs = 0; pzemPoll(); }
+      else if (command == "HELP" || command == "?")
+        Serial.println("[COMMAND] SCAN4 | PZEM_SET_L1/L2/L3 (one factory-default module connected) | PZEM_READ");
       else if (command.length()) Serial.printf("[COMMAND] ไม่รู้จักคำสั่ง '%s' — พิมพ์ HELP\n", command.c_str());
       command = "";
     } else if (command.length() < 32) {
@@ -3247,7 +3411,7 @@ void setup() {
   Serial.println("\n" + repeatChar('=', 60));
   Serial.printf("ระบบเริ่มทำงาน — บทบาท: %s | เวอร์ชัน: %s\n", DEVICE_ROLE, SYS_VER);
   Serial.println(repeatChar('=', 60));
-  Serial.println("[COMMAND] Serial Monitor: พิมพ์ SCAN4 แล้วกด Enter เพื่อตรวจ DS18B20 ที่ GPIO4");
+  Serial.println("[COMMAND] SCAN4 ตรวจ DS18B20 | PZEM_SET_L1/L2/L3 ตั้ง address (ต่อทีละตัว) | PZEM_READ อ่านมิเตอร์");
 
   gEepromMutex = xSemaphoreCreateMutex();
   alertQ = xQueueCreate(8, sizeof(AlertMsg));
@@ -3302,6 +3466,7 @@ void setup() {
     Serial.println("[CONFIG] ✅ โหลดค่าสำเร็จ");
   }
 
+  pzemBegin();
   tempSensor.begin();
   tempSensor.setWaitForConversion(false);
   lastTempOkMs = millis();
