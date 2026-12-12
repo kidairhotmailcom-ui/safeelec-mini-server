@@ -1363,7 +1363,6 @@ void sendHeartbeat() {
               memcpy(&configData, &incoming, sizeof(DeviceConfig));
               portEXIT_CRITICAL(&cfgMux);
               saveDeviceConfig();
-              factoryReceived = true;
               timerReapply = true;
               Serial.printf("[BACKUP FACTORY RX] SAVED name=%s type=%s timers=6\n",
                             incoming.deviceName, incoming.customerType);
