@@ -1196,9 +1196,33 @@ void sendHeartbeat() {
       String line = interboardRxLine;
       line.trim();
       if (line.length() > 0) {
+        // Restore UART diagnostics for protocol frames, but never print Wi-Fi payloads.
+        if (line.startsWith("WIFI:")) {
+          Serial.printf("[UART RX] Wi-Fi frame received; bytes=%u (payload hidden)\\n",
+                        (unsigned)line.length());
+        } else {
+          Serial.printf("[UART RX RAW] %s\\n", line.c_str());
+          Serial.print("[BACKUP FACTORY RX] HEX=");
+          const size_t diagnosticLength = line.length() < 32 ? line.length() : 32;
+          for (size_t i = 0; i < diagnosticLength; ++i) {
+            Serial.printf("%02X", (uint8_t)line[i]);
+            if (i + 1 < diagnosticLength) Serial.print(' ');
+          }
+          Serial.print(" ASCII=");
+          for (size_t i = 0; i < diagnosticLength; ++i) {
+            char c = line[i];
+            Serial.print((c >= 32 && c <= 126) ? c : '.');
+          }
+          if (line.length() > diagnosticLength) Serial.print(" ...");
+          Serial.println();
+        }
+
         if (line == "WIFI:ACK") {
           wifiCredentialsAcked = true;
           Serial.println("[WiFi-LINK] BACKUP confirmed credential save");
+        } else if (line == "WIFI:NACK") {
+          wifiCredentialsAcked = false;
+          Serial.println("[WiFi-LINK] BACKUP rejected credentials; retry pending");
         } else if (line.startsWith("ACK:")) {
           uint32_t ackSequence = (uint32_t)line.substring(4).toInt();
           if (ackSequence != 0 && (int32_t)(interboardTxSequence - ackSequence) >= 0 && (int32_t)(interboardTxSequence - ackSequence) <= ((int32_t)(HB_TIMEOUT / HB_INTERVAL) + 1) && (interboardLastAckSequence == 0 || (int32_t)(ackSequence - interboardLastAckSequence) > 0)) {
