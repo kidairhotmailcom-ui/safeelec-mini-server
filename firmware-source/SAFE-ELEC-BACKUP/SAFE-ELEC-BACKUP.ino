@@ -211,10 +211,10 @@ float HUMI_HIGH_LIMIT       = 75.0;
 #define ESTOP_ACTIVE_LEVEL  LOW
 
 // ---------- SAFE-ELEC V4.2: inter-board UART heartbeat ----------
-// Use the ESP32-S3 board-labelled TX/RX pins on both boards.
-// MASTER TX -> BACKUP RX; MASTER RX <- BACKUP TX; GND shared.
-#define INTERBOARD_UART_TX_PIN TX
-#define INTERBOARD_UART_RX_PIN RX
+// Dedicated inter-board UART2 pins on both boards.
+// MASTER GPIO17 (TX) -> BACKUP GPIO18 (RX); MASTER GPIO18 (RX) <- BACKUP GPIO17 (TX); GND shared.
+#define INTERBOARD_UART_TX_PIN 17
+#define INTERBOARD_UART_RX_PIN 18
 #define INTERBOARD_UART_BAUD   115200
 #ifndef SAFE_ELEC_DEVICE_TOKEN
 #define SAFE_ELEC_DEVICE_TOKEN ""
@@ -594,7 +594,7 @@ struct EepromLock {
 bool pinCanOutput(int pin) {
   // YD-ESP32-23 / ESP32-S3 N16R8: allow only verified exposed general-purpose pins.
   return ((pin >= 1 && pin <= 2) ||
-          (pin >= 4 && pin <= 18) ||
+          (pin >= 4 && pin <= 16) ||
           pin == 21 ||
           (pin >= 38 && pin <= 42) ||
           pin == 47);
@@ -1676,7 +1676,7 @@ void wifiTick() {
 // ==============================================================
 // ==============================================================
 // SAFE-ELEC local discovery beacon (BACKUP -> MASTER over existing Wi-Fi LAN)
-// GPIO17/18 heartbeat wiring and protocol remain unchanged.
+// Inter-board heartbeat uses UART2 on GPIO17 (TX) / GPIO18 (RX).
 // ==============================================================
 void backupDiscoveryTick() {
   if (IS_MAIN_DEVICE) return;
