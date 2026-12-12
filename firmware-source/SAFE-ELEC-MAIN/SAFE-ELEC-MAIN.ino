@@ -2638,7 +2638,17 @@ void serialDeviceCommandTick() {
       command.trim();
       command.toUpperCase();
       if (command == "SCAN4") scanDs18b20OnGpio4();
-      else if (command == "HELP" || command == "?") Serial.println("[COMMAND] พิมพ์ SCAN4 เพื่อตรวจ DS18B20 ที่ GPIO4");
+      else if (command == "PZEM_SET_L1" || command == "PZEM_SET_L2" || command == "PZEM_SET_L3") {
+        uint8_t address = command == "PZEM_SET_L1" ? PZEM_ADDR_L1 :
+                          (command == "PZEM_SET_L2" ? PZEM_ADDR_L2 : PZEM_ADDR_L3);
+        Serial.printf("[PZEM] Assigning default address 0xF8 to 0x%02X. Connect ONLY this module before command.\\n", address);
+        Serial.println(pzemAssignAddress(address) ?
+          "[PZEM] ADDRESS SET OK; power-cycle module." :
+          "[PZEM] ADDRESS SET FAILED; check UART wiring, power and level shifter.");
+      }
+      else if (command == "PZEM_READ") { pzemLastPollMs = 0; pzemPoll(); }
+      else if (command == "HELP" || command == "?")
+        Serial.println("[COMMAND] SCAN4 | PZEM_SET_L1/L2/L3 (one factory-default module connected) | PZEM_READ");
       else if (command.length()) Serial.printf("[COMMAND] ไม่รู้จักคำสั่ง '%s' — พิมพ์ HELP\n", command.c_str());
       command = "";
     } else if (command.length() < 32) {
