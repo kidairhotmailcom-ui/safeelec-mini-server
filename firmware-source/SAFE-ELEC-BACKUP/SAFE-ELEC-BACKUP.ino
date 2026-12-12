@@ -1865,7 +1865,7 @@ void sendCloudStatus() {
     cloudResult(true, "status");
   } else {
     if (forceRelayReport) relayTelemetryForce = true;
-    cloudResult(code > 0 && code < 500, "status");
+    cloudResult(code >= 200 && code < 300, "status");
   }
 }
 
