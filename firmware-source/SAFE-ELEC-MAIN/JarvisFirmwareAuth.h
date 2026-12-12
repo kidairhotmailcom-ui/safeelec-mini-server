@@ -260,11 +260,11 @@ static bool jarvisFirmwareDownloadAndInstall(
     jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_UNAVAILABLE", true);
     return false;
   }
-  const sizeId = otaPrefs.putString("pending_update_id", updateId);
-  const sizeVersion = otaPrefs.putString("pending_version", expectedVersion);
+  const sizeId = otaPrefs.putString("pending_id", updateId);
+  const sizeVersion = otaPrefs.putString("pending_ver", expectedVersion);
   if (sizeId == 0 || sizeVersion == 0) {
-    otaPrefs.remove("pending_update_id");
-    otaPrefs.remove("pending_version");
+    otaPrefs.remove("pending_id");
+    otaPrefs.remove("pending_ver");
     otaPrefs.end();
     jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_WRITE_FAILED", true);
     return false;
@@ -274,8 +274,8 @@ static bool jarvisFirmwareDownloadAndInstall(
   if (!Update.end()) {
     Preferences clearPrefs;
     if (clearPrefs.begin("jarvis-ota", false)) {
-      clearPrefs.remove("pending_update_id");
-      clearPrefs.remove("pending_version");
+      clearPrefs.remove("pending_id");
+      clearPrefs.remove("pending_ver");
       clearPrefs.end();
     }
     jarvisFirmwareFail(updateId, "OTA_FINALIZE_FAILED", true);
@@ -297,8 +297,8 @@ static void jarvisFirmwareReportBootConfirmation(const char* runningVersion) {
 
   Preferences prefs;
   if (!prefs.begin("jarvis-ota", false)) return;
-  const String updateId = prefs.getString("pending_update_id", "");
-  const String expectedVersion = prefs.getString("pending_version", "");
+  const String updateId = prefs.getString("pending_id", "");
+  const String expectedVersion = prefs.getString("pending_ver", "");
   prefs.end();
   if (updateId.length() != 36 || expectedVersion.length() == 0) return;
 
@@ -312,8 +312,8 @@ static void jarvisFirmwareReportBootConfirmation(const char* runningVersion) {
   if (recorded) {
     Preferences clearPrefs;
     if (clearPrefs.begin("jarvis-ota", false)) {
-      clearPrefs.remove("pending_update_id");
-      clearPrefs.remove("pending_version");
+      clearPrefs.remove("pending_id");
+      clearPrefs.remove("pending_ver");
       clearPrefs.end();
     }
   }
