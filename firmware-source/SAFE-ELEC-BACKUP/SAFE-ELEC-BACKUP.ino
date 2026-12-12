@@ -341,6 +341,7 @@ Preferences wifiPreferences;
 String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
 bool interboardWifiConnectPending=false;
+bool interboardWifiCloudAckPending=false;
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
 bool saveWifiCredentialsToNvs(const String& ssid, const String& pass) {
   if (!wifiPreferences.begin("safewifi", false)) return false;
@@ -1192,12 +1193,30 @@ void checkHeartbeat() {
           incomingSsid.length() > 0 && incomingSsid.length() <= 32 &&
           incomingPass.length() <= 63 &&
           (incomingPass.length() == 0 || incomingPass.length() >= 8);
-        if (validCredentials && saveWifiCredentialsToNvs(incomingSsid, incomingPass) &&
-            loadWifiCredentials() && wifiSsidRuntime == incomingSsid &&
-            wifiPassRuntime == incomingPass) {
-          interboardWifiConnectPending = true;
-          InterboardUart.print("WIFI:ACK\n");
-          Serial.println("[WiFi-LINK] MASTER credentials saved to BACKUP NVS; connection queued (values hidden)");
+        const bool credentialsUnchanged = wifiCredentialsLoaded &&
+          wifiSsidRuntime == incomingSsid && wifiPassRuntime == incomingPass;
+        const bool credentialsPersisted = credentialsUnchanged ||
+          (validCredentials && saveWifiCredentialsToNvs(incomingSsid, incomingPass) &&
+           loadWifiCredentials() && wifiSsidRuntime == incomingSsid &&
+           wifiPassRuntime == incomingPass);
+        if (validCredentials && credentialsPersisted) {
+          const bool routerAlreadyConnected = WiFi.status() == WL_CONNECTED &&
+            WiFi.localIP() != IPAddress(0, 0, 0, 0);
+          if (credentialsUnchanged && routerAlreadyConnected && cloudOnline &&
+              !interboardWifiCloudAckPending) {
+            // Re-send the final ACK if the previous UART ACK was lost.
+            InterboardUart.print("WIFI:ACK\n");
+          } else {
+            if (!credentialsUnchanged || !interboardWifiCloudAckPending) {
+              interboardWifiCloudAckPending = true;
+              cloudOnline = false;
+              cloudRetryAt = 0;
+            }
+            if (!credentialsUnchanged || !routerAlreadyConnected) {
+              interboardWifiConnectPending = true;
+            }
+          }
+          Serial.println("[WiFi-LINK] MASTER credentials verified in BACKUP NVS; waiting for router and Mini Server (values hidden)");
         } else {
           InterboardUart.print("WIFI:NACK\n");
           Serial.println("[WiFi-LINK] MASTER credentials rejected or NVS verification failed");
@@ -1610,6 +1629,15 @@ void wifiTick() {
   const wl_status_t status = WiFi.status();
   const bool hasDhcpAddress = WiFi.localIP() != IPAddress(0, 0, 0, 0);
   const bool up = status == WL_CONNECTED && hasDhcpAddress;
+
+  // Final ACK is sent only after BACKUP has DHCP connectivity and a successful
+  // Mini Server request has set cloudOnline=true.
+  if (up && cloudOnline && interboardWifiCloudAckPending) {
+    InterboardUart.print("WIFI:ACK\n");
+    interboardWifiCloudAckPending = false;
+    Serial.printf("[WiFi-LINK] BACKUP router+Mini Server verified; DHCP IP=%s; final ACK sent to MASTER\n",
+                  WiFi.localIP().toString().c_str());
+  }
 
   if (up && !wasUp) {
     wasUp = true;
