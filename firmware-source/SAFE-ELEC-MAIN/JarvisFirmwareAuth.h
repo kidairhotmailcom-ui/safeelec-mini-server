@@ -260,8 +260,8 @@ static bool jarvisFirmwareDownloadAndInstall(
     jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_UNAVAILABLE", true);
     return false;
   }
-  const sizeId = otaPrefs.putString("pending_id", updateId);
-  const sizeVersion = otaPrefs.putString("pending_ver", expectedVersion);
+  const size_t sizeId = otaPrefs.putString("pending_id", updateId);
+  const size_t sizeVersion = otaPrefs.putString("pending_ver", expectedVersion);
   if (sizeId == 0 || sizeVersion == 0) {
     otaPrefs.remove("pending_id");
     otaPrefs.remove("pending_ver");
