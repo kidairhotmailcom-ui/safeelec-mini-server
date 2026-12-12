@@ -1199,7 +1199,7 @@ void checkHeartbeat() {
           InterboardUart.print("WIFI:ACK\n");
           Serial.println("[WiFi-LINK] MASTER credentials saved to BACKUP NVS; connection queued (values hidden)");
         } else {
-          InterboardUart.print("WIFI:NACK\\n");
+          InterboardUart.print("WIFI:NACK\n");
           Serial.println("[WiFi-LINK] MASTER credentials rejected or NVS verification failed");
         }
       } else if (interboardRxLine == "FACTORY:GET") {
