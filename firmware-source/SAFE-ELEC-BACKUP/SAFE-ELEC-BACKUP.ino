@@ -340,6 +340,7 @@ WebServer server(80);
 Preferences wifiPreferences;
 String wifiSsidRuntime,wifiPassRuntime,setupApSsid,setupApPass;
 bool wifiCredentialsLoaded=false,provisioningApActive=false;
+bool interboardWifiConnectPending=false;
 bool loadWifiCredentials(){if(!wifiPreferences.begin("safewifi",true))return false;wifiSsidRuntime=wifiPreferences.getString("ssid","");wifiPassRuntime=wifiPreferences.getString("pass","");setupApPass=wifiPreferences.getString("apkey","");wifiPreferences.end();wifiSsidRuntime.trim();wifiCredentialsLoaded=wifiSsidRuntime.length()>0;return wifiCredentialsLoaded;}
 bool saveWifiCredentialsToNvs(const String& ssid, const String& pass) {
   if (!wifiPreferences.begin("safewifi", false)) return false;
@@ -1179,6 +1180,28 @@ void checkHeartbeat() {
           systemState.mainOnline = true;
           InterboardUart.printf("ACK:%lu\n", (unsigned long)pingSequence);
         }
+      } else if (interboardRxLine.startsWith("WIFI:")) {
+        StaticJsonDocument<384> wifiDoc;
+        DeserializationError wifiError = deserializeJson(wifiDoc, interboardRxLine.substring(5));
+        const char* receivedSsid = wifiDoc["ssid"] | "";
+        const char* receivedPass = wifiDoc["pass"] | "";
+        String incomingSsid(receivedSsid);
+        String incomingPass(receivedPass);
+        incomingSsid.trim();
+        const bool validCredentials = !wifiError &&
+          incomingSsid.length() > 0 && incomingSsid.length() <= 32 &&
+          incomingPass.length() <= 63 &&
+          (incomingPass.length() == 0 || incomingPass.length() >= 8);
+        if (validCredentials && saveWifiCredentialsToNvs(incomingSsid, incomingPass) &&
+            loadWifiCredentials() && wifiSsidRuntime == incomingSsid &&
+            wifiPassRuntime == incomingPass) {
+          interboardWifiConnectPending = true;
+          InterboardUart.print("WIFI:ACK\\n");
+          Serial.println("[WiFi-LINK] MASTER credentials saved to BACKUP NVS; connection queued (values hidden)");
+        } else {
+          InterboardUart.print("WIFI:NACK\\n");
+          Serial.println("[WiFi-LINK] MASTER credentials rejected or NVS verification failed");
+        }
       } else if (interboardRxLine == "FACTORY:GET") {
         sendFactoryDataToMaster();
       }
@@ -1576,6 +1599,14 @@ void wifiTick() {
   static bool wasUp = false;
   static unsigned long lastTry = 0;
   const unsigned long now = millis();
+  if (interboardWifiConnectPending && wifiCredentialsLoaded) {
+    interboardWifiConnectPending = false;
+    WiFi.disconnect(false, false);
+    WiFi.mode(provisioningApActive ? WIFI_AP_STA : WIFI_STA);
+    WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());
+    lastTry = now;
+    Serial.println("[WiFi-LINK] Starting BACKUP router connection using saved MASTER credentials");
+  }
   const wl_status_t status = WiFi.status();
   const bool hasDhcpAddress = WiFi.localIP() != IPAddress(0, 0, 0, 0);
   const bool up = status == WL_CONNECTED && hasDhcpAddress;
