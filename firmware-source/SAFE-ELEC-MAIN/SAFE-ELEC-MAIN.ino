@@ -1281,7 +1281,7 @@ void initBackupSystem() {
 
   if (IS_MAIN_DEVICE) Serial.println("[SYSTEM] เปิดบทบาท MASTER");
   else Serial.println("[SYSTEM] เปิดบทบาท BACKUP — รอ PING จาก MASTER");
-  Serial.printf("[LINK] UART2 ready: board TX/RX labels, baud=%lu\n", (unsigned long)INTERBOARD_UART_BAUD);
+  Serial.printf("[LINK] UART2 ready: TX=GPIO%d RX=GPIO%d baud=%lu\n", INTERBOARD_UART_TX_PIN, INTERBOARD_UART_RX_PIN, (unsigned long)INTERBOARD_UART_BAUD);
 }
 
 void sendHeartbeat() {
