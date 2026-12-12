@@ -739,7 +739,7 @@ unsigned long backupAckReleaseAt = 0;
 bool link17Ack = false; // legacy dashboard compatibility: mirrors UART ACK state
 bool link18Ack = false; // legacy dashboard compatibility: mirrors UART ACK state
 static HardwareSerial InterboardUart(2);
-static bool backupRomFlashActive = false; // Prevent UART2 heartbeat traffic while UART1 owns the shared TX/RX pins.
+static bool backupRomFlashActive = false; // Pause heartbeat while BACKUP is in ROM bootloader and cannot ACK.
 static uint32_t interboardTxSequence = 0;
 static uint32_t interboardLastAckSequence = 0;
 static unsigned long interboardLastAckMs = 0;
@@ -2711,8 +2711,9 @@ bool backupEnterRomBootloader() {
     Serial.println("[BAK-FLASH] FAIL: 74HC595 ไม่พร้อม จึงสั่ง BOOT/EN ไม่ได้");
     return false;
   }
-  // UART1 ROM flasher and UART2 heartbeat share the same physical TX/RX pins.
-  // Stop UART2 before assigning those pins to UART1, then resume heartbeat afterwards.
+  // UART2 on GPIO17/18 is the normal MASTER-BACKUP control link.
+  // Pause heartbeat while BACKUP is held in ROM bootloader; UART1 is used for ROM flashing.
+  // Restore UART2 after BACKUP exits ROM mode so heartbeat and Wi-Fi provisioning resume.
   backupRomFlashActive = true;
   InterboardUart.end();
   BackupRomUart.begin(BACKUP_UART_BAUD, SERIAL_8N1, BACKUP_UART_RX_PIN, BACKUP_UART_TX_PIN);
