@@ -35,8 +35,10 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
             self.assertIn("#define INTERBOARD_UART_BAUD   115200", source)
             for pin in range(11, 17):
                 self.assertIn(f"#define PIN_RELAY_Z{pin - 10}        {pin}", source)
-            self.assertIn('InterboardUart.print("FACTORY:GET\\n");', source)
-            self.assertIn('InterboardUart.printf("PING:%lu\\n"', source)
+        self.assertIn('InterboardUart.print("FACTORY:GET\\n");', MAIN)
+        self.assertIn('InterboardUart.printf("PING:%lu\\n"', MAIN)
+        self.assertIn('interboardRxLine == "FACTORY:GET"', BACKUP)
+        self.assertIn('InterboardUart.printf("ACK:%lu\\n"', BACKUP)
 
 
 if __name__ == "__main__":
