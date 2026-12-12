@@ -1196,7 +1196,6 @@ void sendHeartbeat() {
       String line = interboardRxLine;
       line.trim();
       if (line.length() > 0) {
-        Serial.printf("[UART RX RAW] %s\n", line.c_str());
         if (line == "WIFI:ACK") {
           wifiCredentialsAcked = true;
           Serial.println("[WiFi-LINK] BACKUP confirmed credential save");
