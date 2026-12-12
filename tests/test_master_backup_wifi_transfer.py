@@ -33,6 +33,9 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         self.assertIn(r'InterboardUart.print("WIFI:ACK\n");', receiver)
         self.assertIn(r'InterboardUart.print("WIFI:NACK\n");', receiver)
         self.assertIn("interboardWifiConnectPending = true;", receiver)
+        self.assertIn("const bool credentialsChanged = !wifiCredentialsLoaded ||", receiver)
+        self.assertIn("if (credentialsChanged) {", receiver)
+        self.assertIn("Duplicate MASTER credentials verified; existing connection attempt preserved", receiver)
 
         start = BACKUP.index("void wifiTick() {")
         end = BACKUP.index("// ==============================================================", start)
