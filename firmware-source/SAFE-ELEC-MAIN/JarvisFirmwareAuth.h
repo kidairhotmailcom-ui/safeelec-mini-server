@@ -260,8 +260,15 @@ static bool jarvisFirmwareDownloadAndInstall(
     jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_UNAVAILABLE", true);
     return false;
   }
-  otaPrefs.putString("pending_update_id", updateId);
-  otaPrefs.putString("pending_version", expectedVersion);
+  const sizeId = otaPrefs.putString("pending_update_id", updateId);
+  const sizeVersion = otaPrefs.putString("pending_version", expectedVersion);
+  if (sizeId == 0 || sizeVersion == 0) {
+    otaPrefs.remove("pending_update_id");
+    otaPrefs.remove("pending_version");
+    otaPrefs.end();
+    jarvisFirmwareFail(updateId, "POST_BOOT_CONFIRMATION_STORAGE_WRITE_FAILED", true);
+    return false;
+  }
   otaPrefs.end();
 
   if (!Update.end()) {
