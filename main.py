@@ -2812,7 +2812,8 @@ def jarvis_firmware_status():
     _, status, body = _jarvis_firmware_proxy(
         "POST", "/api/jarvis/v1/safe-elec/firmware/device/" + device_id + "/status",
         {"device_id": device_id, "update_id": data.get("update_id"),
-         "status": data.get("status"), "message": data.get("message", "")},
+         "status": data.get("status"), "message": data.get("message", ""),
+         "firmware_version": data.get("firmware_version", "")},
         device_token=request.headers.get("X-Device-Token", ""), device_id=device_id
     )
     return jsonify(body or {"ok": False, "error": "JARVIS_RESPONSE_UNAVAILABLE"}), status
