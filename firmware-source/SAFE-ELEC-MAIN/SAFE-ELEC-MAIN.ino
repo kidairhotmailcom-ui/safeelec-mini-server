@@ -2243,7 +2243,7 @@ void cloudTask(void* param) {
       checkCloudCommand();
       sendCloudStatus();
       syncConfigFromCloud();
-      jarvisFirmwareOtaTick();
+      jarvisFirmwareOtaTick(SYS_VER);
       jarvisBackupRomOtaTick();
     }
     vTaskDelay(pdMS_TO_TICKS(100));
