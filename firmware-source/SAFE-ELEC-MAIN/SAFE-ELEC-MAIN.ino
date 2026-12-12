@@ -1299,7 +1299,7 @@ void sendHeartbeat() {
     if (wifiLength > 0 && wifiLength < sizeof(wifiPayload)) {
       InterboardUart.print("WIFI:");
       InterboardUart.write((const uint8_t*)wifiPayload, wifiLength);
-      InterboardUart.print('\\n');
+      InterboardUart.print('\n');
       Serial.println("[WiFi-LINK] Sent MASTER credentials to BACKUP (values hidden)");
     }
   }
