@@ -34,8 +34,8 @@ class WifiProvisioningSecurityTests(unittest.TestCase):
             self.assertIn("status == WL_CONNECTED && hasDhcpAddress", source)
             self.assertIn("now - lastTry >= 15000UL", source)
             self.assertIn("WiFi.begin(wifiSsidRuntime.c_str(), wifiPassRuntime.c_str());", source)
-            self.assertIn("INTERBOARD_UART_TX_PIN TX", source)
-            self.assertIn("INTERBOARD_UART_RX_PIN RX", source)
+            self.assertIn("INTERBOARD_UART_TX_PIN 17", source)
+            self.assertIn("INTERBOARD_UART_RX_PIN 18", source)
             self.assertNotIn("GPIO43", source)
             self.assertNotIn("GPIO44", source)
 

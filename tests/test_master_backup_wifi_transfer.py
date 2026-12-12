@@ -53,8 +53,10 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
 
     def test_existing_uart_and_relay_pin_definitions_are_unchanged(self):
         for source in (MAIN, BACKUP):
-            self.assertIn("#define INTERBOARD_UART_TX_PIN TX", source)
-            self.assertIn("#define INTERBOARD_UART_RX_PIN RX", source)
+            self.assertIn("#define INTERBOARD_UART_TX_PIN 17", source)
+            self.assertIn("#define INTERBOARD_UART_RX_PIN 18", source)
+            self.assertIn("(pin >= 4 && pin <= 16)", source)
+            self.assertNotIn("(pin >= 4 && pin <= 18)", source)
             self.assertIn("#define INTERBOARD_UART_BAUD   115200", source)
             for pin in range(11, 17):
                 self.assertIn(f"#define PIN_RELAY_Z{pin - 10}        {pin}", source)
@@ -63,6 +65,23 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
         self.assertIn(r'InterboardUart.printf("PING:%lu\n"', MAIN)
         self.assertIn('interboardRxLine == "FACTORY:GET"', BACKUP)
         self.assertIn(r'InterboardUart.printf("ACK:%lu\n"', BACKUP)
+
+    def test_uart2_gpio17_18_is_separate_from_rom_flasher_and_paused_in_rom_mode(self):
+        main = MAIN
+        backup = BACKUP
+        for source in (main, backup):
+            self.assertIn("#define INTERBOARD_UART_TX_PIN 17", source)
+            self.assertIn("#define INTERBOARD_UART_RX_PIN 18", source)
+            self.assertIn("static HardwareSerial InterboardUart(2);", source)
+
+        self.assertIn("#define BACKUP_UART_TX_PIN   TX", main)
+        self.assertIn("#define BACKUP_UART_RX_PIN   RX", main)
+        self.assertIn("static HardwareSerial BackupRomUart(1);", (ROOT / "firmware-source/SAFE-ELEC-MAIN/BackupRomFlasher.h").read_text(encoding="utf-8"))
+        self.assertIn("Pause heartbeat while BACKUP is in ROM bootloader", main)
+        self.assertIn("backupRomFlashActive = true;", main)
+        self.assertIn("backupRomFlashActive = false;", main)
+        self.assertIn("InterboardUart.end();", main)
+        self.assertIn("InterboardUart.begin(INTERBOARD_UART_BAUD, SERIAL_8N1, INTERBOARD_UART_RX_PIN, INTERBOARD_UART_TX_PIN);", main)
 
     def test_credentials_are_not_written_to_serial_logs(self):
         for source in (MAIN, BACKUP):
