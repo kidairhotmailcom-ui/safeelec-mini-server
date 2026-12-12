@@ -1196,7 +1196,7 @@ void checkHeartbeat() {
             loadWifiCredentials() && wifiSsidRuntime == incomingSsid &&
             wifiPassRuntime == incomingPass) {
           interboardWifiConnectPending = true;
-          InterboardUart.print("WIFI:ACK\\n");
+          InterboardUart.print("WIFI:ACK\n");
           Serial.println("[WiFi-LINK] MASTER credentials saved to BACKUP NVS; connection queued (values hidden)");
         } else {
           InterboardUart.print("WIFI:NACK\\n");
