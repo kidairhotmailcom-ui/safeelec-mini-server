@@ -165,12 +165,14 @@ build_sketch() {
     echo "Refusing to overwrite existing secrets.h in $folder" >&2
     exit 1
   fi
+  printf '== Prepare %s compile credentials header (mode=%s) ==\n' "$role" "$CREDENTIAL_MODE"
   if [ "$folder" = "SAFE-ELEC-MAIN" ]; then
     CREATED_MAIN_SECRETS=1
   else
     CREATED_BACKUP_SECRETS=1
   fi
   write_secrets_header "$role" "$secrets"
+  echo "== Prepared $role compile credentials header (values hidden) =="
   mkdir -p "$build_path"
   echo "== Compile $role ($FQBN; IS_MAIN_DEVICE=$role_define) =="
   "$CLI" compile \
