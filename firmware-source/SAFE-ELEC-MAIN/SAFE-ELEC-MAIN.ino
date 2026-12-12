@@ -1187,6 +1187,8 @@ void sendHeartbeat() {
   static unsigned long lastRxByteMs = 0;
   static bool factoryReceived = false;
   static unsigned long lastFactoryRequestMs = 0;
+  static bool wifiCredentialsAcked = false;
+  static unsigned long lastWifiCredentialsSendMs = 0;
 
   auto flushFactoryRx = [&]() {
     if (rxCount == 0) return;
@@ -1218,7 +1220,10 @@ void sendHeartbeat() {
       line.trim();
       if (line.length() > 0) {
         Serial.printf("[UART RX RAW] %s\n", line.c_str());
-        if (line.startsWith("ACK:")) {
+        if (line == "WIFI:ACK") {
+          wifiCredentialsAcked = true;
+          Serial.println("[WiFi-LINK] BACKUP confirmed credential save");
+        } else if (line.startsWith("ACK:")) {
           uint32_t ackSequence = (uint32_t)line.substring(4).toInt();
           if (ackSequence != 0 && (int32_t)(interboardTxSequence - ackSequence) >= 0 && (int32_t)(interboardTxSequence - ackSequence) <= ((int32_t)(HB_TIMEOUT / HB_INTERVAL) + 1) && (interboardLastAckSequence == 0 || (int32_t)(ackSequence - interboardLastAckSequence) > 0)) {
             interboardLastAckSequence = ackSequence;
@@ -1280,6 +1285,25 @@ void sendHeartbeat() {
   if (rxCount > 0 && millis() - lastRxByteMs >= 40) flushFactoryRx();
 
   unsigned long now = millis();
+
+  // Send MASTER's current router credentials to BACKUP over the existing UART.
+  // The payload is never printed; BACKUP ACKs only after NVS persistence succeeds.
+  if (wifiCredentialsLoaded && !wifiCredentialsAcked &&
+      (lastWifiCredentialsSendMs == 0 || now - lastWifiCredentialsSendMs >= 5000UL)) {
+    lastWifiCredentialsSendMs = now;
+    StaticJsonDocument<384> wifiDoc;
+    wifiDoc["ssid"] = wifiSsidRuntime;
+    wifiDoc["pass"] = wifiPassRuntime;
+    char wifiPayload[384];
+    const size_t wifiLength = serializeJson(wifiDoc, wifiPayload, sizeof(wifiPayload));
+    if (wifiLength > 0 && wifiLength < sizeof(wifiPayload)) {
+      InterboardUart.print("WIFI:");
+      InterboardUart.write((const uint8_t*)wifiPayload, wifiLength);
+      InterboardUart.print('\n');
+      Serial.println("[WiFi-LINK] Sent MASTER credentials to BACKUP (values hidden)");
+    }
+  }
+
   if (!factoryReceived && now - lastFactoryRequestMs >= 5000) {
     lastFactoryRequestMs = now;
     InterboardUart.print("FACTORY:GET\n");
