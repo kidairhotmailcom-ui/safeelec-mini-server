@@ -53,8 +53,10 @@ class MasterBackupWifiTransferTests(unittest.TestCase):
 
     def test_existing_uart_and_relay_pin_definitions_are_unchanged(self):
         for source in (MAIN, BACKUP):
-            self.assertIn("#define INTERBOARD_UART_TX_PIN TX", source)
-            self.assertIn("#define INTERBOARD_UART_RX_PIN RX", source)
+            self.assertIn("#define INTERBOARD_UART_TX_PIN 17", source)
+            self.assertIn("#define INTERBOARD_UART_RX_PIN 18", source)
+            self.assertIn("(pin >= 4 && pin <= 16)", source)
+            self.assertNotIn("(pin >= 4 && pin <= 18)", source)
             self.assertIn("#define INTERBOARD_UART_BAUD   115200", source)
             for pin in range(11, 17):
                 self.assertIn(f"#define PIN_RELAY_Z{pin - 10}        {pin}", source)
